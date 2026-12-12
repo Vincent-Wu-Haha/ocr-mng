@@ -394,7 +394,7 @@ none.addEventListener("click",function(e){e.preventDefault();boxes().forEach(fun
 <tbody>{{range .Repos}}<tr>
 <td>{{.HostName}}</td><td>{{.Owner}}/{{.Name}}</td><td>{{.TriggerLabel}}</td>
 <td>{{if .Enabled}}{{$.L.T "yes"}}{{else}}{{$.L.T "no"}}{{end}}</td>
-<td><a href="/repos/{{.ID}}/edit">{{$.L.T "link.edit"}}</a> · <a href="/repos/{{.ID}}/runs">{{$.L.T "link.runs"}}</a></td>
+<td><a href="/repos/{{.ID}}/edit">{{$.L.T "link.edit"}}</a> · <a href="/feishu?repo={{.ID}}#repo-{{.ID}}">飞书通知</a> · <a href="/repos/{{.ID}}/runs">{{$.L.T "link.runs"}}</a></td>
 </tr>{{end}}</tbody></table>
 {{end}}
 </div>

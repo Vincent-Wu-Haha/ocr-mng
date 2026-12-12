@@ -61,45 +61,45 @@ func (s *Server) feishuPage(w http.ResponseWriter, r *http.Request) {
 	}
 	p := s.page(r, "page.repos")
 	p.Title = "飞书通知"
+	hooks, err := s.store.ListFeishu(ctx)
+	if err != nil {
+		http.Error(w, "无法读取仓库通知配置", 500)
+		return
+	}
+	type routeRow struct {
+		ID                      int64
+		Name, Host              string
+		Legacy, Mismatch, Saved bool
+		Route                   feishu.Route
+	}
 	data := struct {
 		page
-		Repos            []store.RepoView
-		RepoID           int64
-		Name, AppID      string
-		Legacy, Mismatch bool
-		Route            feishu.Route
-	}{page: p, Repos: repos, AppID: app.ID, Route: feishu.Route{Thread: true, OnSuccess: true, OnFailure: true, Message: feishu.DefaultMessage, Reply: feishu.DefaultReply}}
-	if len(repos) != 0 {
-		id := repos[0].ID
-		if v := r.URL.Query().Get("repo"); v != "" {
-			id, _ = strconv.ParseInt(v, 10, 64)
-		}
-		for _, repo := range repos {
-			if repo.ID == id {
-				data.RepoID = id
-				data.Name = repo.Owner + "/" + repo.Name
-				break
-			}
-		}
-		if data.RepoID == 0 {
-			http.NotFound(w, r)
-			return
-		}
-		cfg, err := s.store.Feishu(ctx, id)
-		if err != nil {
-			http.Error(w, "无法读取仓库通知配置", 500)
-			return
-		}
-		data.Legacy = cfg.URL != ""
+		Rows   []routeRow
+		RepoID int64
+		AppID  string
+	}{page: p, AppID: app.ID}
+	selected, _ := strconv.ParseInt(r.URL.Query().Get("repo"), 10, 64)
+	for _, repo := range repos {
+		cfg := hooks[repo.ID]
+		row := routeRow{ID: repo.ID, Name: repo.Owner + "/" + repo.Name, Host: repo.HostName, Legacy: cfg.URL != "", Saved: cfg.Route != nil,
+			Route: feishu.Route{Thread: true, OnSuccess: true, OnFailure: true, Message: feishu.DefaultMessage, Reply: feishu.DefaultReply}}
 		if cfg.Route != nil {
-			data.Route = *cfg.Route
-			if data.Route.AppID != "" && data.Route.AppID != app.ID {
-				data.Mismatch = true
-				data.Route.Enabled = false
-				data.Route.ChatID = ""
-				data.Route.MemberID = ""
+			row.Route = *cfg.Route
+			if row.Route.AppID != "" && row.Route.AppID != app.ID {
+				row.Mismatch = true
+				row.Route.Enabled = false
+				row.Route.ChatID = ""
+				row.Route.MemberID = ""
 			}
 		}
+		if row.ID == selected {
+			data.RepoID = row.ID
+		}
+		data.Rows = append(data.Rows, row)
+	}
+	if r.URL.Query().Has("repo") && data.RepoID == 0 && len(repos) > 0 {
+		http.NotFound(w, r)
+		return
 	}
 	switch r.URL.Query().Get("saved") {
 	case "app":
@@ -150,6 +150,10 @@ func (s *Server) feishuApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, _ := strconv.ParseInt(r.PostFormValue("repo"), 10, 64)
+	if id == 0 {
+		http.Redirect(w, r, "/feishu?saved=app", http.StatusSeeOther)
+		return
+	}
 	http.Redirect(w, r, fmt.Sprintf("/feishu?repo=%d&saved=app", id), http.StatusSeeOther)
 }
 
@@ -194,5 +198,10 @@ func (s *Server) feishuRoute(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "保存失败", 500)
 		return
 	}
-	http.Redirect(w, r, fmt.Sprintf("/feishu?repo=%d&saved=route", id), http.StatusSeeOther)
+	if r.Header.Get("Accept") == "application/json" {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"repo": id, "enabled": route.Enabled})
+		return
+	}
+	http.Redirect(w, r, fmt.Sprintf("/feishu?repo=%d&saved=route#repo-%d", id, id), http.StatusSeeOther)
 }

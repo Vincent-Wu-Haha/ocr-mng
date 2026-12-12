@@ -44,8 +44,8 @@ docker compose up -d --build
 
 1. 在[飞书开放平台](https://open.feishu.cn/app)创建企业自建应用，开启机器人能力。为应用申请[发消息](https://open.feishu.cn/document/server-docs/im-v1/message/create)、[读取机器人所在群列表](https://open.feishu.cn/document/server-docs/group/chat/list)和[读取群成员](https://open.feishu.cn/document/server-docs/group/chat-member/get)的权限。发布应用，将机器人加入目标群。
 2. 在 **飞书通知** 保存 App ID 和 App Secret。服务仅验证凭据，所有仓库共用一个应用。更换 App ID 后要为原仓库重新选群并保存。
-3. 选择仓库、群和可选的成员。如果无法读取列表，可手动填写群 ID（`oc_`）和该应用下的成员 Open ID（`ou_`）。按需勾选审查完成、审查失败。
-4. 编辑群消息和话题回复。可使用 `{repo}`、`{pr}`、`{link}`、`{status}`、`{count}`。未取得问题数时显示 “—”。预览使用示例数据。勾选启用并保存后，规则对后续审查生效。
+3. 在「仓库通知规则」中，每个已登记的仓库独占一行。为每行选择一个目标群和一位可选的群成员。切换群时会清空该行的成员。机器人加入新群后，点「刷新群和成员」即可更新列表。如果无法读取列表，可手动填写群 ID（`oc_`）和该应用下的成员 Open ID（`ou_`）。按需勾选审查完成、审查失败。
+4. 在对应行展开「触发条件、话题和消息预览」编辑群消息和话题回复。可使用 `{repo}`、`{pr}`、`{link}`、`{status}`、`{count}`。未取得问题数时显示 “—”。预览使用示例数据。逐行勾选启用并保存后，规则对后续审查生效。保存一行会保留其他行未保存的编辑，离开页面前请逐行保存。
 
 每次匹配的审查都发送一条新的群消息。开启话题时，机器人使用返回的消息 ID [在话题内回复](https://open.feishu.cn/document/server-docs/im-v1/message/reply)，仅在回复中 @ 选定成员。关闭话题时只发群消息，在群消息中 @。机器人不会改变群的消息模式。系统不附带代码、评论或错误详情。发送失败会记录日志，不改变审查结果。
 

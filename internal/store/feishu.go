@@ -24,6 +24,34 @@ func (s *Store) Feishu(ctx context.Context, repoID int64) (FeishuHook, error) {
 	if err != nil {
 		return cfg, err
 	}
+	return s.decodeFeishu(encrypted)
+}
+
+// ListFeishu reads all saved bindings in one query for the repository settings page.
+func (s *Store) ListFeishu(ctx context.Context) (map[int64]FeishuHook, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT repo_id,encrypted FROM feishu_hooks")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	hooks := make(map[int64]FeishuHook)
+	for rows.Next() {
+		var id int64
+		var encrypted string
+		if err := rows.Scan(&id, &encrypted); err != nil {
+			return nil, err
+		}
+		cfg, err := s.decodeFeishu(encrypted)
+		if err != nil {
+			return nil, err
+		}
+		hooks[id] = cfg
+	}
+	return hooks, rows.Err()
+}
+
+func (s *Store) decodeFeishu(encrypted string) (FeishuHook, error) {
+	var cfg FeishuHook
 	raw, err := s.decryptPAT(encrypted)
 	if err != nil {
 		return cfg, err

@@ -1,13 +1,16 @@
 package web
 
 import (
-	"github.com/jo3qma/ocr-mng/internal/feishu"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/jo3qma/ocr-mng/internal/feishu"
+	"github.com/jo3qma/ocr-mng/internal/store"
 )
 
 func TestFeishuRouting(t *testing.T) {
@@ -75,5 +78,61 @@ func TestFeishuRouting(t *testing.T) {
 	body = send(page, nil, true, 200)
 	if !strings.Contains(body, "应用已变更") || strings.Contains(body, "ou_two") {
 		t.Fatal("route should be suspended")
+	}
+}
+
+func TestIndependentFeishuRows(t *testing.T) {
+	s, first := testServerWithRepo(t)
+	ctx := t.Context()
+	base, err := s.store.GetRepo(ctx, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := s.store.CreateRepo(ctx, store.Repo{GitHostID: base.GitHostID, Owner: "acme", Name: "backend", DefaultBranch: "main", CommentMode: "comment", TriggerLabel: "@auto"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := feishu.App{ID: "cli_example", Secret: "not-for-html"}
+	if err := s.store.SaveFeishuApp(ctx, app); err != nil {
+		t.Fatal(err)
+	}
+	h := s.Handler()
+	save := func(id int64, suffix string, enabled bool) {
+		t.Helper()
+		form := url.Values{"app_id": {app.ID}, "repo": {strconv.FormatInt(id, 10)}, "chat": {"oc_" + suffix}, "member": {"ou_" + suffix}, "thread": {"on"}, "message": {"Notice " + suffix}, "reply": {"Reply " + suffix}, "failure": {"on"}}
+		if enabled {
+			form.Set("enabled", "on")
+		}
+		req := httptest.NewRequest(http.MethodPost, "/feishu/route", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Accept", "application/json")
+		req.SetBasicAuth("admin", "admin")
+		res := httptest.NewRecorder()
+		h.ServeHTTP(res, req)
+		var ack struct {
+			Repo    int64
+			Enabled bool
+		}
+		if res.Code != 200 || json.Unmarshal(res.Body.Bytes(), &ack) != nil || ack.Repo != id || ack.Enabled != enabled {
+			t.Fatalf("save response: %s", res.Body)
+		}
+	}
+	save(first, "alpha", true)
+	save(second, "beta", true)
+	save(first, "gamma", false)
+	req := httptest.NewRequest(http.MethodGet, "/feishu?repo="+strconv.FormatInt(second, 10), nil)
+	req.SetBasicAuth("admin", "admin")
+	res := httptest.NewRecorder()
+	h.ServeHTTP(res, req)
+	html := res.Body.String()
+	if strings.Contains(html, app.Secret) || strings.Contains(html, "oc_alpha") || strings.Count(html, `action="/feishu/route"`) != 2 {
+		t.Fatal("wrong row count or stale data")
+	}
+	for id, suffix := range map[int64]string{first: "gamma", second: "beta"} {
+		_, rest, ok := strings.Cut(html, `id="repo-`+strconv.FormatInt(id, 10)+`"`)
+		row, _, _ := strings.Cut(rest, "</form>")
+		if !ok || !strings.Contains(row, "oc_"+suffix) || !strings.Contains(row, "ou_"+suffix) || !strings.Contains(row, "Notice "+suffix) || strings.Contains(row, "已启用") != (id == second) {
+			t.Fatal("row mismatch", id)
+		}
 	}
 }
