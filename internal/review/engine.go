@@ -387,8 +387,8 @@ func (e *Engine) fetchPR(ctx context.Context, repoID int64, prNumber int) (store
 func (e *Engine) executeReview(ctx context.Context, repo store.RepoView, client *githost.Client, pat string, gs store.GlobalSettings, pr githost.PullRequest, baseRef string, run *store.ReviewRun, sel LLMSelection) error {
 	mirrorsRoot := filepath.Join(e.cfg.DataDir, "mirrors")
 	worktreesRoot := filepath.Join(e.cfg.DataDir, "worktrees")
-	cloneURL := client.CloneURL(repo.Owner, repo.Name, pat)
-	ws, err := gitwork.Prepare(ctx, mirrorsRoot, worktreesRoot, cloneURL, repo.ID, pr.HeadSHA, baseRef)
+	cloneURL := client.CloneURL(repo.Owner, repo.Name)
+	ws, err := gitwork.Prepare(ctx, mirrorsRoot, worktreesRoot, cloneURL, pat, repo.ID, pr.HeadSHA, baseRef)
 	if err != nil {
 		return err
 	}

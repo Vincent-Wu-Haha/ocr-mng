@@ -2,7 +2,9 @@ package gitwork
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,13 +17,16 @@ type Workspace struct {
 	WorktreeDir string
 }
 
-func Prepare(ctx context.Context, mirrorsRoot, worktreesRoot, cloneURL string, repoID int64, headSHA, baseRef string) (Workspace, error) {
+func Prepare(ctx context.Context, mirrorsRoot, worktreesRoot, cloneURL, pat string, repoID int64, headSHA, baseRef string) (Workspace, error) {
+	if len(headSHA) < 8 {
+		return Workspace{}, fmt.Errorf("missing PR head SHA")
+	}
 	mirrorDir := filepath.Join(mirrorsRoot, strconv.FormatInt(repoID, 10))
 	if err := os.MkdirAll(mirrorsRoot, 0o755); err != nil {
 		return Workspace{}, err
 	}
 	if _, err := os.Stat(filepath.Join(mirrorDir, "HEAD")); os.IsNotExist(err) {
-		if err := runGit(ctx, "", "clone", "--mirror", cloneURL, mirrorDir); err != nil {
+		if err := runRemote(ctx, "", cloneURL, pat, "clone", "--mirror", cloneURL, mirrorDir); err != nil {
 			return Workspace{}, fmt.Errorf("mirror clone: %w", err)
 		}
 	} else if err != nil {
@@ -30,7 +35,7 @@ func Prepare(ctx context.Context, mirrorsRoot, worktreesRoot, cloneURL string, r
 		if err := runGit(ctx, mirrorDir, "remote", "set-url", "origin", cloneURL); err != nil {
 			return Workspace{}, err
 		}
-		if err := runGit(ctx, mirrorDir, "fetch", "--prune", "origin"); err != nil {
+		if err := runRemote(ctx, mirrorDir, cloneURL, pat, "fetch", "--prune", "origin"); err != nil {
 			return Workspace{}, fmt.Errorf("mirror fetch: %w", err)
 		}
 	}
@@ -51,7 +56,7 @@ func Prepare(ctx context.Context, mirrorsRoot, worktreesRoot, cloneURL string, r
 		}
 	}
 	// Ensure base ref exists locally for --from origin/<base>
-	_ = runGit(ctx, mirrorDir, "fetch", "origin", baseRef+":"+"refs/remotes/origin/"+baseRef)
+	_ = runRemote(ctx, mirrorDir, cloneURL, pat, "fetch", "origin", baseRef+":"+"refs/remotes/origin/"+baseRef)
 
 	return Workspace{MirrorDir: mirrorDir, WorktreeDir: worktreeDir}, nil
 }
@@ -93,11 +98,25 @@ func FromRef(baseRef string) string {
 }
 
 func runGit(ctx context.Context, dir string, args ...string) error {
+	return runRemote(ctx, dir, "", "", args...)
+}
+
+func runRemote(ctx context.Context, dir, remote, pat string, args ...string) error {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	if dir != "" {
 		cmd.Dir = dir
 	}
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	// Keep the token out of argv and the persistent mirror config.
+	if pat != "" {
+		u, err := url.Parse(remote)
+		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+			return fmt.Errorf("expected HTTPS clone URL without credentials")
+		}
+		auth := base64.StdEncoding.EncodeToString([]byte("oauth2:" + pat))
+		cmd.Env = append(cmd.Env, "GIT_CONFIG_COUNT=2", "GIT_CONFIG_KEY_0=http."+remote+".extraHeader", "GIT_CONFIG_VALUE_0=Authorization: Basic "+auth,
+			"GIT_CONFIG_KEY_1=http.followRedirects", "GIT_CONFIG_VALUE_1=false")
+	}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("%s: %s", err, strings.TrimSpace(string(out)))

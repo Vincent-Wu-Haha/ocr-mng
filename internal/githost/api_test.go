@@ -13,14 +13,14 @@ import (
 func TestNewClientAuth(t *testing.T) {
 	gh := githost.New("github", "https://api.github.com/", "https://github.com/")
 	gt := githost.New("gitea", "https://git.example/api/v1/", "https://git.example/")
-	if gh.CloneURL("o", "r", "pat") == gt.CloneURL("o", "r", "pat") {
+	if gh.CloneURL("o", "r") == gt.CloneURL("o", "r") {
 		t.Fatal("expected different clone URLs per host kind")
 	}
 }
 
 func TestCloneURLWithoutPAT(t *testing.T) {
 	c := githost.New("github", "https://api.github.com", "https://github.com")
-	got := c.CloneURL("owner", "repo", "")
+	got := c.CloneURL("owner", "repo")
 	want := "https://github.com/owner/repo.git"
 	if got != want {
 		t.Fatalf("got %q want %q", got, want)
@@ -175,5 +175,12 @@ func TestRemoveLabelGiteaMissingDoesNotDeleteZero(t *testing.T) {
 	err := c.RemoveLabel(context.Background(), "pat", "o", "r", 2, "ready-for-review")
 	if err == nil {
 		t.Fatal("expected error")
+	}
+}
+
+func TestGiteaSubpath(t *testing.T) {
+	c := githost.New("gitea", "https://git.example/git/api/v1", "https://git.example/git/")
+	if got := c.CloneURL("org", "repo"); got != "https://git.example/git/org/repo.git" {
+		t.Fatal(got)
 	}
 }

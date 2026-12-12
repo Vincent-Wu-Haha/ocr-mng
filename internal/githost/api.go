@@ -53,8 +53,8 @@ func New(kind, apiBase, webBase string) *Client {
 	return c
 }
 
-func (c *Client) CloneURL(owner, repo, pat string) string {
-	return cloneURL(c.webBase, owner, repo, pat)
+func (c *Client) CloneURL(owner, repo string) string {
+	return fmt.Sprintf("%s/%s/%s.git", c.webBase, url.PathEscape(owner), url.PathEscape(repo))
 }
 
 func (c *Client) ListOpenPullRequests(ctx context.Context, pat, owner, repo string) ([]PullRequest, error) {
@@ -259,21 +259,4 @@ func (c *Client) do(ctx context.Context, pat, method, url string, payload any) (
 		return nil, fmt.Errorf("git host API %s %s: %s", method, url, strings.TrimSpace(string(respBody)))
 	}
 	return respBody, nil
-}
-
-func cloneURL(webBase, owner, repo, pat string) string {
-	if pat == "" {
-		return fmt.Sprintf("%s/%s/%s.git", webBase, owner, repo)
-	}
-	// ponytail: embed PAT in HTTPS URL for git clone; upgrade path is git credential helper
-	return fmt.Sprintf("https://oauth2:%s@%s/%s/%s.git",
-		pat, hostOf(webBase), owner, repo)
-}
-
-func hostOf(webBase string) string {
-	u, err := url.Parse(webBase)
-	if err != nil || u.Host == "" {
-		return strings.TrimPrefix(strings.TrimPrefix(webBase, "https://"), "http://")
-	}
-	return u.Host
 }
