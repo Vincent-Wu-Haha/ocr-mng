@@ -197,7 +197,7 @@ rows.querySelectorAll("select").forEach(wire);sync();
 <td>{{.RepoDisplay}}</td><td>#{{.PRNumber}}</td>
 <td><span class="badge {{.Status}}">{{.Status}}</span></td>
 <td>{{.LLMDisplay}}</td>
-<td>{{.TriggerKind}}</td><td>{{formatTime .StartedAt}}</td>
+<td>{{if eq .TriggerKind "label"}}scheduled{{else}}{{.TriggerKind}}{{end}}</td><td>{{formatTime .StartedAt}}</td>
 </tr>{{end}}</tbody></table>
 {{end}}
 </div>
@@ -412,6 +412,7 @@ none.addEventListener("click",function(e){e.preventDefault();boxes().forEach(fun
 <p class="hint">{{.L.T "form.repo_url_hint"}}</p>
 <label>{{.L.T "form.default_branch"}}</label><input name="default_branch" value="{{defaultStr .Repo.DefaultBranch "main"}}" required>
 <label>{{.L.T "form.trigger_label"}}</label><input name="trigger_label" value="{{.Repo.TriggerLabel}}" required>
+<p class="hint">Use <code>@auto</code> for new pull requests and new commits. This mode posts a single summary, never approves and requires no label. Any other value selects the original label trigger.</p>
 <label>{{.L.T "form.poll_interval"}}</label><input name="poll_interval_seconds" value="{{.PollInterval}}" type="number" min="0">
 <label>{{.L.T "form.comment_mode"}}</label>
 <select name="comment_mode">
@@ -436,11 +437,24 @@ none.addEventListener("click",function(e){e.preventDefault();boxes().forEach(fun
 <label>{{.L.T "form.ocr_requirement"}}</label><textarea name="ocr_requirement" rows="3" placeholder="{{.L.T "form.ocr_requirement_placeholder"}}">{{.Repo.OCRRequirement}}</textarea>
 <label>{{.L.T "form.ocr_background_file"}}</label><input name="ocr_background_file" value="{{.Repo.OCRBackgroundFile}}" placeholder="{{.L.T "form.ocr_background_file_placeholder"}}">
 <p class="hint">{{.L.T "form.ocr_background_file_hint"}}</p>
+{{if .MissingToken}}<p class="flash error">Waiting for a Git token. Save a Repo PAT to start polling this private repository.</p>{{end}}
 <label>{{.L.T "form.repo_pat"}}</label><input name="repo_pat" type="password" autocomplete="new-password">
 {{if .ShowClearPAT}}<label class="confirm-checkbox"><input type="checkbox" name="clear_pat"> <span>{{.L.T "form.clear_repo_pat"}}</span></label>{{end}}
 <p class="btn-row"><button type="submit" class="btn">{{.L.T "btn.save"}}</button> <a class="btn secondary" href="/repos">{{.L.T "btn.cancel"}}</a></p>
 </form>
 {{if .ShowDeleteZone}}
+<section class="card">
+<h2>Feishu · 飞书审查通知</h2>
+<p>{{if .FeishuEnabled}}已配置，重新保存会替换现有机器人配置。{{else}}未配置。{{end}}审查完成或失败时发送仓库名、PR 链接、状态和问题数。不会发送源码、评论正文或错误日志。</p>
+<form method="post" action="/repos/{{.Repo.ID}}/feishu">
+<label for="hook">群自定义机器人 Webhook</label>
+<input id="hook" name="webhook" type="password" placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/…" autocomplete="new-password">
+<label for="signkey">签名密钥（启用签名校验时填写）</label>
+<input id="signkey" name="signing_secret" type="password" autocomplete="new-password">
+{{if .FeishuEnabled}}<label><input type="checkbox" name="disconnect"> 关闭通知并清除机器人配置</label>{{end}}
+<p><button class="btn" type="submit">保存飞书配置</button></p>
+</form>
+</section>
 <div class="card danger-zone">
 <h2>{{.L.T "repo.danger_zone"}}</h2>
 <p>{{.L.T "repo.delete_scope_remote"}}</p>
@@ -514,7 +528,7 @@ if(input){input.addEventListener("input",sync);}
 <td><a href="/runs/{{.ID}}">{{.ID}}</a></td>
 <td>#{{.PRNumber}}</td><td><span class="badge {{.Status}}">{{.Status}}</span></td>
 <td>{{.LLMDisplay}}</td>
-<td>{{.TriggerKind}}</td><td><code>{{shortSHA .HeadSHA}}</code></td><td>{{formatTime .StartedAt}}</td>
+<td>{{if eq .TriggerKind "label"}}scheduled{{else}}{{.TriggerKind}}{{end}}</td><td><code>{{shortSHA .HeadSHA}}</code></td><td>{{formatTime .StartedAt}}</td>
 </tr>{{end}}</tbody></table>
 </div>
 {{template "foot" .}}
@@ -530,7 +544,7 @@ if(input){input.addEventListener("input",sync);}
 <td>{{.RepoDisplay}}</td><td>#{{.PRNumber}}</td>
 <td><span class="badge {{.Status}}">{{.Status}}</span></td>
 <td>{{.LLMDisplay}}</td>
-<td>{{.TriggerKind}}</td><td>{{formatTime .StartedAt}}</td>
+<td>{{if eq .TriggerKind "label"}}scheduled{{else}}{{.TriggerKind}}{{end}}</td><td>{{formatTime .StartedAt}}</td>
 </tr>{{end}}</tbody></table>
 </div>
 {{template "foot" .}}

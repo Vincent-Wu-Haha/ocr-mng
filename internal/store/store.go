@@ -609,10 +609,10 @@ func (s *Store) CreateReviewRun(ctx context.Context, run ReviewRun) (int64, erro
 
 func (s *Store) UpdateReviewRun(ctx context.Context, run ReviewRun) error {
 	_, err := s.db.ExecContext(ctx, `
-		UPDATE review_runs SET status=?, error_message=?, comment_url=?, ocr_output_path=?,
+		UPDATE review_runs SET head_sha=?, base_ref=?, status=?, error_message=?, comment_url=?, ocr_output_path=?,
 			llm_provider_name=?, llm_model_name=?, started_at=?, finished_at=?
 		WHERE id=?`,
-		run.Status, nullStr(run.ErrorMessage), nullStr(run.CommentURL), nullStr(run.OCROutputPath),
+		run.HeadSHA, run.BaseRef, run.Status, nullStr(run.ErrorMessage), nullStr(run.CommentURL), nullStr(run.OCROutputPath),
 		nullStr(run.LLMProviderName), nullStr(run.LLMModelName),
 		formatTime(run.StartedAt), formatTime(run.FinishedAt), run.ID)
 	return err

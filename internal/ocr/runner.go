@@ -143,13 +143,14 @@ func (r Result) Failed() bool {
 }
 
 type Comment struct {
-	FilePath   string `json:"path"`
-	StartLine  int    `json:"start_line"`
-	EndLine    int    `json:"end_line"`
-	Content    string `json:"content"`
-	Suggestion string `json:"suggestion_code"`
-	Category   string `json:"category"`
-	Severity   string `json:"severity"`
+	ExistingCode string `json:"existing_code,omitempty"`
+	FilePath     string `json:"path"`
+	StartLine    int    `json:"start_line"`
+	EndLine      int    `json:"end_line"`
+	Content      string `json:"content"`
+	Suggestion   string `json:"suggestion_code"`
+	Category     string `json:"category"`
+	Severity     string `json:"severity"`
 }
 
 type Runner struct {

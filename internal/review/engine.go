@@ -125,6 +125,7 @@ func (e *Engine) Run(ctx context.Context) {
 	gitwork.PruneMirrors(ctx, filepath.Join(e.cfg.DataDir, "mirrors"))
 	PruneOrphanOCRHomes(filepath.Join(e.cfg.DataDir, "ocr-home"), e.log)
 	e.tryDispatch(ctx)
+	e.pollAll(ctx)
 
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
@@ -207,6 +208,16 @@ func (e *Engine) pollAll(ctx context.Context) {
 		if repo.LastPolledAt != nil && now.Sub(*repo.LastPolledAt) < time.Duration(interval)*time.Second {
 			continue
 		}
+		if repo.TriggerLabel == store.AutoTrigger {
+			ready, err := e.store.HasToken(ctx, repo.ID)
+			if err != nil {
+				e.log.Warn("check credentials", "repo_id", repo.ID, "error", err)
+				continue
+			}
+			if !ready {
+				continue
+			}
+		}
 		if err := e.pollRepo(ctx, repo); err != nil {
 			e.log.Error("poll repo", "repo", repo.Owner+"/"+repo.Name, "err", err)
 		}
@@ -229,6 +240,23 @@ func (e *Engine) pollRepo(ctx context.Context, repo store.RepoView) error {
 		return err
 	}
 	for _, pr := range prs {
+		if repo.TriggerLabel == store.AutoTrigger {
+			if pr.Number <= 0 || pr.HeadSHA == "" {
+				continue
+			}
+			base := pr.BaseRef
+			if base == "" {
+				base = repo.DefaultBranch
+			}
+			created, err := e.store.QueueRevision(ctx, repo.ID, pr.Number, pr.HeadSHA, base)
+			if err != nil {
+				return err
+			}
+			if created {
+				e.tryDispatch(ctx)
+			}
+			continue
+		}
 		hasLabel := slices.Contains(pr.Labels, repo.TriggerLabel)
 		snap, err := e.store.GetPRSnapshot(ctx, repo.ID, pr.Number)
 		if err != nil {
@@ -279,6 +307,9 @@ func (e *Engine) runReview(run store.ReviewRun) {
 			})
 			e.log.Error("review panic", "run_id", run.ID, "repo_id", run.RepoID, "pr_number", run.PRNumber, "panic", r)
 		}
+		if err := e.notify(run.ID); err != nil {
+			e.log.Warn("review notification failed", "run_id", run.ID, "error", err)
+		}
 		e.releaseGlobal()
 		e.tryDispatch(context.Background())
 	}()
@@ -294,6 +325,10 @@ func (e *Engine) runReview(run store.ReviewRun) {
 		return
 	}
 
+	if repo.TriggerLabel == store.AutoTrigger && (!repo.Enabled || (run.TriggerKind != "manual" && pr.HeadSHA != run.HeadSHA)) {
+		e.finishFailed(ctx, run, repo, pr, fmt.Errorf("disabled or superseded revision"))
+		return
+	}
 	run.HeadSHA = pr.HeadSHA
 	run.BaseRef = baseRef
 	_ = e.store.UpdateReviewRun(ctx, run)
@@ -395,6 +430,16 @@ func (e *Engine) executeReview(ctx context.Context, repo store.RepoView, client 
 	defer gitwork.Cleanup(ws)
 
 	fromRef := gitwork.FromRef(baseRef)
+	var state store.AutoState
+	if repo.TriggerLabel == store.AutoTrigger {
+		state, err = e.store.AutoState(ctx, repo.ID, pr.Number)
+		if err != nil {
+			return err
+		}
+		if run.TriggerKind != "manual" && state.Base == baseRef && gitwork.CanContinue(ctx, ws.WorktreeDir, state.Head, pr.HeadSHA) {
+			fromRef = state.Head
+		}
+	}
 	reviewLang := EffectiveReviewLanguage(gs, repo.ReviewLanguage)
 
 	homeDir := OCRHomeDir(e.cfg.DataDir, run.ID)
@@ -429,6 +474,15 @@ func (e *Engine) executeReview(ctx context.Context, repo store.RepoView, client 
 	_ = os.WriteFile(ocrPath, raw, 0o644)
 	run.OCROutputPath = ocrPath
 
+	if repo.TriggerLabel == store.AutoTrigger {
+		if ocrErr != nil {
+			return ocrErr
+		}
+		if result.Failed() || result.HasReviewWarnings() || len(raw) == 0 || (result.Summary.BudgetExceeded != nil && *result.Summary.BudgetExceeded) {
+			return fmt.Errorf("incomplete automatic review; check run output before retrying")
+		}
+		return e.publishAuto(ctx, client, pat, repo, run, state, fromRef, result, reviewLang)
+	}
 	if shouldPostOCRResult(result, ocrErr) {
 		commentURL, postErr := e.postResult(ctx, client, pat, repo, pr, result, reviewLang)
 		if postErr != nil {

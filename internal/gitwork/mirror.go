@@ -3,6 +3,7 @@ package gitwork
 import (
 	"context"
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"net/url"
 	"os"
@@ -18,7 +19,7 @@ type Workspace struct {
 }
 
 func Prepare(ctx context.Context, mirrorsRoot, worktreesRoot, cloneURL, pat string, repoID int64, headSHA, baseRef string) (Workspace, error) {
-	if len(headSHA) < 8 {
+	if _, err := hex.DecodeString(headSHA); err != nil || (len(headSHA) != 40 && len(headSHA) != 64) {
 		return Workspace{}, fmt.Errorf("missing PR head SHA")
 	}
 	mirrorDir := filepath.Join(mirrorsRoot, strconv.FormatInt(repoID, 10))
@@ -55,8 +56,11 @@ func Prepare(ctx context.Context, mirrorsRoot, worktreesRoot, cloneURL, pat stri
 			return Workspace{}, fmt.Errorf("worktree add (retry after clear): %w (original: %v)", err2, err)
 		}
 	}
-	// Ensure base ref exists locally for --from origin/<base>
-	_ = runRemote(ctx, mirrorDir, cloneURL, pat, "fetch", "origin", baseRef+":"+"refs/remotes/origin/"+baseRef)
+	// A mirror already has all remote heads. Pin the base to this fetch.
+	if err := runGit(ctx, mirrorDir, "update-ref", "refs/remotes/origin/"+baseRef, "refs/heads/"+baseRef); err != nil {
+		clearWorktree(ctx, mirrorDir, worktreeDir)
+		return Workspace{}, fmt.Errorf("resolve base: %w", err)
+	}
 
 	return Workspace{MirrorDir: mirrorDir, WorktreeDir: worktreeDir}, nil
 }
@@ -122,4 +126,9 @@ func runRemote(ctx context.Context, dir, remote, pat string, args ...string) err
 		return fmt.Errorf("%s: %s", err, strings.TrimSpace(string(out)))
 	}
 	return nil
+}
+
+// CanContinue excludes rebases and force-pushes that drop the earlier head.
+func CanContinue(ctx context.Context, dir, previous, head string) bool {
+	return previous != "" && previous != head && runGit(ctx, dir, "merge-base", "--is-ancestor", previous, head) == nil
 }

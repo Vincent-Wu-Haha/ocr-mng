@@ -86,6 +86,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /repos/{id}/edit", s.auth(s.repoEdit))
 	mux.HandleFunc("POST /repos/{id}", s.auth(s.repoUpdate))
 	mux.HandleFunc("GET /repos/{id}/runs", s.auth(s.repoRuns))
+	mux.HandleFunc("POST /repos/{id}/feishu", s.auth(s.saveFeishu))
 	mux.HandleFunc("POST /repos/{id}/review", s.auth(s.repoManualReview))
 	mux.HandleFunc("POST /repos/{id}/delete", s.auth(s.repoDelete))
 	mux.HandleFunc("GET /runs", s.auth(s.runsList))
@@ -313,7 +314,15 @@ func (s *Server) renderRepoFormEx(w http.ResponseWriter, r *http.Request, repo s
 		deleteBlocked, deleteBlockReason = s.repoDeleteBlockedReason(r.Context(), repo.ID, p.L)
 	}
 	open := openDeleteDialog || deleteDialogFlag == "1" || deleteDialogErr != ""
+	hook, _ := s.store.Feishu(r.Context(), repo.ID)
+	missingToken := false
+	if repo.ID > 0 {
+		_, err := s.store.RepoPAT(r.Context(), repo.ID)
+		missingToken = err != nil
+	}
 	render(w, "repo_form", struct {
+		FeishuEnabled bool
+		MissingToken  bool
 		page
 		Repo              store.RepoView
 		Hosts             []store.GitHost
@@ -331,9 +340,9 @@ func (s *Server) renderRepoFormEx(w http.ResponseWriter, r *http.Request, repo s
 		DeleteDialogErr   string
 		OpenDeleteDialog  bool
 	}{
-		page: p, Repo: repo, Hosts: hosts,
+		FeishuEnabled: hook.URL != "", MissingToken: missingToken, page: p, Repo: repo, Hosts: hosts,
 		LLMRotation: buildLLMRotationWidget(p.L, "llm_pairs", false, llmOpts, repo.EffectiveLLMRotation()),
-		FormTitle: p.Title, Action: action, ErrMsg: errMsg, RepoURL: repoURL, PollInterval: poll, ShowClearPAT: showClear,
+		FormTitle:   p.Title, Action: action, ErrMsg: errMsg, RepoURL: repoURL, PollInterval: poll, ShowClearPAT: showClear,
 		ShowDeleteZone: repo.ID > 0, RepoConfirmName: store.RepoDisplayName(repo.Owner, repo.Name),
 		DeleteBlocked: deleteBlocked, DeleteBlockReason: deleteBlockReason,
 		DeleteDialogErr: deleteDialogErr, OpenDeleteDialog: open,
@@ -542,6 +551,11 @@ func parseRepoForm(r *http.Request, hosts []store.GitHost) (store.Repo, string, 
 		return repo, "", repoURL, err
 	}
 	repo.Owner, repo.Name = owner, name
+	if repo.TriggerLabel == store.AutoTrigger {
+		repo.ApproveOnZeroFindings = false
+		repo.RemoveLabelAfterReview = false
+		repo.CommentMode = "comment"
+	}
 	if v := strings.TrimSpace(r.FormValue("poll_interval_seconds")); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n <= 0 {

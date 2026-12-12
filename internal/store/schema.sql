@@ -95,3 +95,20 @@ CREATE TABLE IF NOT EXISTS review_runs (
 CREATE INDEX IF NOT EXISTS idx_review_runs_repo ON review_runs(repo_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_repos_host ON repos(git_host_id);
 CREATE INDEX IF NOT EXISTS idx_llm_models_provider ON llm_provider_models(provider_id);
+
+-- Persists across run retention and process restarts. A failed attempt never
+-- advances the successful diff base or re-queues the same revision forever.
+CREATE TABLE IF NOT EXISTS auto_review_state (
+    repo_id INTEGER NOT NULL REFERENCES repos(id) ON DELETE CASCADE,
+    pr_number INTEGER NOT NULL,
+    last_attempt TEXT NOT NULL DEFAULT '',
+    last_success TEXT NOT NULL DEFAULT '',
+    base_ref TEXT NOT NULL DEFAULT '',
+    published TEXT NOT NULL DEFAULT '[]',
+    PRIMARY KEY (repo_id, pr_number)
+);
+
+CREATE TABLE IF NOT EXISTS feishu_hooks (
+    repo_id INTEGER PRIMARY KEY REFERENCES repos(id) ON DELETE CASCADE,
+    encrypted TEXT NOT NULL
+);

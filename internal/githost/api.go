@@ -58,7 +58,28 @@ func (c *Client) CloneURL(owner, repo string) string {
 }
 
 func (c *Client) ListOpenPullRequests(ctx context.Context, pat, owner, repo string) ([]PullRequest, error) {
-	url := fmt.Sprintf("%s/repos/%s/%s/pulls?state=open&%s=100", c.apiBase, owner, repo, c.listParam)
+	var all []PullRequest
+	seen := make(map[int]bool)
+	for page := 1; ; page++ {
+		batch, err := c.listOpenPage(ctx, pat, owner, repo, page)
+		if err != nil {
+			return nil, err
+		}
+		before := len(all)
+		for _, pr := range batch {
+			if !seen[pr.Number] {
+				all = append(all, pr)
+				seen[pr.Number] = true
+			}
+		}
+		if len(batch) == 0 || len(all) == before {
+			return all, nil
+		}
+	}
+}
+
+func (c *Client) listOpenPage(ctx context.Context, pat, owner, repo string, page int) ([]PullRequest, error) {
+	url := fmt.Sprintf("%s/repos/%s/%s/pulls?state=open&%s=100&page=%d", c.apiBase, owner, repo, c.listParam, page)
 	body, err := c.do(ctx, pat, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
