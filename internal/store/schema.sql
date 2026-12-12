@@ -112,3 +112,8 @@ CREATE TABLE IF NOT EXISTS feishu_hooks (
     repo_id INTEGER PRIMARY KEY REFERENCES repos(id) ON DELETE CASCADE,
     encrypted TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS feishu_app (
+    id INTEGER PRIMARY KEY CHECK (id=1),
+    encrypted TEXT NOT NULL
+);

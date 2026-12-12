@@ -1,0 +1,168 @@
+{{define "feishu"}}
+{{template "head" .}}
+<style>
+.fs {color:#17243b;line-height:1.55}
+.fs h1 {font-size:1.55rem;margin-bottom:.25rem}
+.fs h2,.fs summary {font-size:1.05rem;font-weight:650;margin:0}
+.fs summary {cursor:pointer}
+.fs small,.fs .hint {color:#54647c;font-size:.87rem;font-weight:400}
+.fs .cols {display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:1rem}
+.fs .row {display:flex;align-items:center;gap:1rem;flex-wrap:wrap}
+.fs .row label {margin:0}
+.fs .card {border:1px solid #e1e6ef;box-shadow:none}
+.fs :is(input:not([type=checkbox]),select,textarea) {font:inherit;font-size:.93rem;color:inherit;border:1px solid #b9c5d5;border-radius:6px;background:#fff;padding:.57rem}
+.fs textarea {resize:vertical}
+.fs .status {background:#eef2fa;border-radius:12px;padding:.2rem .65rem;font-size:.82rem}
+.fs .ok {color:#046345;background:#e1f7ee}
+.fs .notice {background:#fffae9;color:#805008;padding:.6rem;border-radius:5px}
+.fs .sample {background:#f2f6fc;padding:1rem;border-radius:8px}
+.fs .bubble {background:white;padding:.8rem;white-space:pre-wrap;overflow-wrap:anywhere;border-radius:6px;margin:.6rem 0}
+.fs #follow {border-left:3px solid #9bb8eb;margin-left:1rem;color:#204b89}
+.fs hr {border:0;border-top:1px solid #e1e6ef;margin:1rem 0}
+.fs button:disabled {opacity:.6}
+@media(max-width:720px){.fs .cols{grid-template-columns:1fr}.fs .card{padding:.9rem}}
+</style>
+<div class="fs">
+<h1>飞书通知</h1>
+<p class="hint">每个仓库可指定一个群。每次审查结束时，机器人按规则发消息，并在这条消息下发起话题。</p>
+{{if .Flash}}<p role="status" class="card ok">{{.Flash}}</p>{{end}}
+<details class="card" {{if not .AppID}}open{{end}}>
+<summary>应用机器人　{{if .AppID}}<span class="status ok">已保存 · {{.AppID}}</span>{{else}}<span class="status">待配置</span>{{end}}　<small>所有仓库共用</small></summary>
+<p class="hint">在<a href="https://open.feishu.cn/app" target="_blank" rel="noreferrer">飞书开放平台</a>创建企业自建应用，开启机器人。授予以应用身份发送消息、读取群列表和群成员的权限，发布后将机器人加入目标群。已知 ID 时可手动填写群和成员。</p>
+<form method="post" action="/feishu/app">
+<input type="hidden" name="repo" value="{{.RepoID}}">
+<div class="cols">
+<label>App ID<input name="app_id" placeholder="cli_…" value="{{.AppID}}" required></label>
+<label>App Secret<input name="secret" type="password" autocomplete="new-password" placeholder="{{if .AppID}}已加密保存，更新时重新输入{{else}}仅在此处填写{{end}}" required></label>
+</div>
+{{if .AppID}}<label><input type="checkbox" name="replace"> 更换 App ID 时暂停原应用的通知</label>{{end}}
+<p class="row"><button>验证并保存应用</button><small>只验证凭据，不发消息。请先保存应用，再编辑仓库规则。</small></p>
+</form>
+</details>
+{{if .RepoID}}
+<section class="card">
+<form action="/feishu" method="get">
+<div class="row"><h2>仓库</h2>{{if .Legacy}}<span class="status">普通群机器人</span>{{else if .Route.Enabled}}<span class="status ok">通知已启用</span>{{else}}<span class="status">通知已关闭</span>{{end}}</div>
+<select aria-label="选择仓库" name="repo" onchange="this.form.submit()">
+{{range .Repos}}<option value="{{.ID}}" {{selectedInt .ID $.RepoID}}>{{.Owner}}/{{.Name}} · {{.HostName}}</option>{{end}}
+</select>
+<noscript><button>切换仓库</button></noscript>
+</form>
+</section>
+<form method="post" action="/feishu/route" id="rule" data-repo="{{.Name}}" data-app="{{.AppID}}">
+<input type="hidden" name="repo" value="{{.RepoID}}">
+<input type="hidden" name="app_id" value="{{.AppID}}">
+{{if .Mismatch}}<p class="notice">应用已变更。请重新选择群和成员，再启用通知。</p>{{end}}
+{{if .Legacy}}<label class="notice"><input name="replace_hook" type="checkbox" required> 保存时删除该仓库现有的普通群机器人配置，改用应用机器人。</label>{{end}}
+<div class="cols">
+<div>
+<section class="card">
+<h2>接收群与成员</h2>
+<label for="groups">目标群</label>
+<select id="groups" disabled><option>请先保存应用或手动填写群 ID</option></select>
+<label for="people">@ 群成员 <small>可选</small></label>
+<select id="people" disabled><option>请先选择群</option></select>
+<p id="info" class="hint" role="status"></p>
+<details id="manual" {{if not .AppID}}open{{end}}><summary><small>查看或手动填写 ID</small></summary>
+<label>群 ID<input name="chat" id="chat" value="{{.Route.ChatID}}" placeholder="oc_…" pattern="oc_[a-zA-Z0-9_\-]+"></label>
+<label>成员 Open ID<input name="member" id="member" value="{{.Route.MemberID}}" placeholder="ou_…" pattern="ou_[a-zA-Z0-9_\-]+"></label>
+</details>
+<hr>
+<h2>触发条件</h2>
+<p class="row"><label><input type="checkbox" name="success" {{checked .Route.OnSuccess}}> 审查完成</label>
+<label><input type="checkbox" name="failure" {{checked .Route.OnFailure}}> 审查失败</label></p>
+</section>
+<section class="card">
+<h2>消息与话题</h2>
+<label for="message">群消息</label>
+<textarea name="message" id="message" rows="4" required>{{.Route.Message}}</textarea>
+<small>可使用 {repo} 仓库、{pr} 编号、{status} 状态、{count} 问题数、{link} 链接。问题数未知时显示 —。</small>
+<label><input type="checkbox" id="thread" name="thread" {{checked .Route.Thread}}> 在消息下发起话题，在话题里 @ 成员</label>
+<div id="replyBox"><label for="reply">话题首条回复</label>
+<textarea name="reply" id="reply" rows="2">{{.Route.Reply}}</textarea></div>
+<p class="hint">关闭话题时，所选成员会在群消息中被 @。请使用纯文本，不含尖括号。</p>
+</section>
+</div>
+<div>
+<section class="card">
+<h2>消息预览</h2>
+<p class="hint">示例数据，仅供预览</p>
+<div class="sample">
+<strong id="destination">目标群</strong>
+<div class="bubble" id="root"></div>
+<div id="topic"><small>话题 · 1 条回复</small><div class="bubble" id="follow"></div></div>
+</div>
+<p class="hint">系统只提供上方列出的审查信息。文案中请勿填写密钥或敏感内容。</p>
+<hr>
+<label><input type="checkbox" id="enabled" name="enabled" {{checked .Route.Enabled}} {{if not .AppID}}disabled{{end}}> 启用此仓库的通知</label>
+<p class="hint">{{if .AppID}}启用后仅对后续审查生效。取消勾选并保存可暂停。{{else}}可先保存草稿，配置应用后再启用。{{end}}</p>
+<button type="submit">保存仓库配置</button>
+</section>
+</div>
+</div>
+</form>
+<script>
+(function(){
+ const el=id=>document.getElementById(id);
+ const form=el('rule'), groups=el('groups'), people=el('people'), chat=el('chat'), member=el('member');
+ const named=(select,input)=>select.value && select.value===input.value ? select.selectedOptions[0].text : input.value;
+ function preview(){
+   const thread=el('thread').checked, failure=!form.elements.success.checked && form.elements.failure.checked;
+   const demo={repo:form.dataset.repo,pr:'42',status:failure?'审查失败':'审查完成',count:failure?'—':'2',link:'https://git.example.com/'+form.dataset.repo+'/pulls/42'};
+   const expand=id=>el(id).value.replace(/\{(repo|pr|status|count|link)\}/g,(_,key)=>demo[key]);
+   const at=member.value?'@'+named(people,member)+' ':'';
+   el('destination').textContent=named(groups,chat)||'目标群';
+   el('root').textContent=(thread?'':at)+expand('message');
+   el('topic').hidden=el('replyBox').hidden=!thread;
+   el('reply').required=thread;
+   el('follow').textContent=at+expand('reply');
+   chat.required=el('enabled').checked;
+ }
+ form.addEventListener('input',preview);
+ form.addEventListener('invalid',()=>{el('manual').open=true},true);
+ let generation=0;
+ async function load(select,input,group){
+   const version=++generation;
+   select.disabled=true;
+   select.replaceChildren(new Option('正在读取…',''));
+   el('info').textContent='';
+   try{
+     const res=await fetch('/feishu/options?chat='+encodeURIComponent(group),{cache:'no-store'});
+     if(!res.ok)throw new Error(await res.text());
+     const items=await res.json();
+     if(version!==generation)return;
+     select.replaceChildren(new Option(group?'不 @ 成员':'请选择群',''));
+     for(const item of items)select.add(new Option(item.name||item.id,item.id));
+     if(input.value && !items.some(item=>item.id===input.value)) select.add(new Option(input.value,input.value));
+     select.value=input.value;
+     select.disabled=false;
+     if(!items.length)el('info').textContent=group?'未读取到成员，可手动填写 Open ID。':'暂无可选群，请先把应用机器人加入群。';
+   }catch(err){
+     if(version!==generation)return;
+     select.replaceChildren(new Option('请手动填写 ID',''));
+     el('manual').open=true;
+     el('info').textContent=String(err.message).slice(0,180);
+   }
+   preview();
+ }
+ function switchGroup(){
+   el('info').textContent='';
+   generation++;
+   member.value='';
+   people.disabled=true;
+   people.replaceChildren(new Option('请先选择群',''));
+   if(chat.value && form.dataset.app)load(people,member,chat.value);
+   preview();
+ }
+ groups.onchange=()=>{chat.value=groups.value;switchGroup()};
+ chat.onchange=()=>{groups.value=chat.value;switchGroup()};
+ people.onchange=()=>{member.value=people.value;preview()};
+ member.onchange=()=>{people.value=member.value;preview()};
+ preview();
+ if(form.dataset.app)load(groups,chat,'').then(()=>{if(chat.value && people.disabled)load(people,member,chat.value)});
+})();
+</script>
+{{else}}<p class="card">请先<a href="/repos/new">添加仓库</a>。</p>{{end}}
+</div>
+{{template "foot" .}}
+{{end}}

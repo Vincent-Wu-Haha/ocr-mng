@@ -94,7 +94,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /settings", s.auth(s.settingsForm))
 	mux.HandleFunc("POST /settings", s.auth(s.settingsSave))
 	mux.HandleFunc("GET /about", s.auth(s.about))
-	return mux
+	mux.HandleFunc("GET /feishu", s.auth(s.feishuPage))
+	mux.HandleFunc("GET /feishu/options", s.auth(s.feishuOptions))
+	mux.HandleFunc("POST /feishu/app", s.auth(s.feishuApp))
+	mux.HandleFunc("POST /feishu/route", s.auth(s.feishuRoute))
+	return http.NewCrossOriginProtection().Handler(mux)
 }
 
 func (s *Server) auth(next http.HandlerFunc) http.HandlerFunc {
@@ -321,8 +325,8 @@ func (s *Server) renderRepoFormEx(w http.ResponseWriter, r *http.Request, repo s
 		missingToken = err != nil
 	}
 	render(w, "repo_form", struct {
-		FeishuEnabled bool
-		MissingToken  bool
+		FeishuEnabled, HasRoute bool
+		MissingToken            bool
 		page
 		Repo              store.RepoView
 		Hosts             []store.GitHost
@@ -340,7 +344,7 @@ func (s *Server) renderRepoFormEx(w http.ResponseWriter, r *http.Request, repo s
 		DeleteDialogErr   string
 		OpenDeleteDialog  bool
 	}{
-		FeishuEnabled: hook.URL != "", MissingToken: missingToken, page: p, Repo: repo, Hosts: hosts,
+		FeishuEnabled: hook.URL != "", HasRoute: hook.Route != nil, MissingToken: missingToken, page: p, Repo: repo, Hosts: hosts,
 		LLMRotation: buildLLMRotationWidget(p.L, "llm_pairs", false, llmOpts, repo.EffectiveLLMRotation()),
 		FormTitle:   p.Title, Action: action, ErrMsg: errMsg, RepoURL: repoURL, PollInterval: poll, ShowClearPAT: showClear,
 		ShowDeleteZone: repo.ID > 0, RepoConfirmName: store.RepoDisplayName(repo.Owner, repo.Name),

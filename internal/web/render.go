@@ -13,7 +13,7 @@ import (
 	"github.com/jo3qma/ocr-mng/internal/web/i18n"
 )
 
-//go:embed templates/pages.html
+//go:embed templates/*.html
 var pagesFS embed.FS
 
 // formatTime formats a time.Time or *time.Time for UI. Nil / zero → empty string.
@@ -105,7 +105,7 @@ var pageTemplates = template.Must(
 			return v
 		},
 		"shortSHA": version.ShortCommit,
-	}).ParseFS(pagesFS, "templates/pages.html"),
+	}).ParseFS(pagesFS, "templates/*.html"),
 )
 
 func render(w http.ResponseWriter, name string, data any) {

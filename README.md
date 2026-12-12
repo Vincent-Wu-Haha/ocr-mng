@@ -38,7 +38,18 @@ docker compose up -d --build
 1. 在 **Git Hosts** 添加 Gitea。如果部署在子路径，Web 地址可填 `https://git.example.org/git`，API 地址填 `https://git.example.org/git/api/v1`。建议使用仅能访问目标仓库的机器人账号。
 2. 在 **LLM** 中添加支持工具调用的模型服务。自定义接入选 `custom`，给 Provider ID 起一个短名，填写服务商要求的 API 地址、协议和 API Key。测试后保存，在模型列表启用所需模型，再到 **Settings** 选择默认组合。
 3. 添加仓库，填入 Repo PAT。该身份需能读取 PR、克隆仓库并发布 PR 总结评论。建议先用测试仓库验证。自动模式会把代码变更和相关上下文发给你选择的模型服务。
-4. 可选接入飞书。保存仓库后在编辑页的 **Feishu** 区域填写[群自定义机器人](https://open.feishu.cn/document/client-docs/bot-v3/add-custom-bot)的 Webhook。如启用签名校验，须同时填写签名密钥。通知仅包含仓库名、PR 编号与链接、状态和可用时的问题数。发送失败会记录日志，不影响已完成的代码审查。
+4. 可选接入飞书。打开 **飞书通知**，按仓库选择接收群、触发条件和提醒对象。
+
+## 飞书话题通知
+
+1. 在[飞书开放平台](https://open.feishu.cn/app)创建企业自建应用，开启机器人能力。为应用申请[发消息](https://open.feishu.cn/document/server-docs/im-v1/message/create)、[读取机器人所在群列表](https://open.feishu.cn/document/server-docs/group/chat/list)和[读取群成员](https://open.feishu.cn/document/server-docs/group/chat-member/get)的权限。发布应用，将机器人加入目标群。
+2. 在 **飞书通知** 保存 App ID 和 App Secret。服务仅验证凭据，所有仓库共用一个应用。更换 App ID 后要为原仓库重新选群并保存。
+3. 选择仓库、群和可选的成员。如果无法读取列表，可手动填写群 ID（`oc_`）和该应用下的成员 Open ID（`ou_`）。按需勾选审查完成、审查失败。
+4. 编辑群消息和话题回复。可使用 `{repo}`、`{pr}`、`{link}`、`{status}`、`{count}`。未取得问题数时显示 “—”。预览使用示例数据。勾选启用并保存后，规则对后续审查生效。
+
+每次匹配的审查都发送一条新的群消息。开启话题时，机器人使用返回的消息 ID [在话题内回复](https://open.feishu.cn/document/server-docs/im-v1/message/reply)，仅在回复中 @ 选定成员。关闭话题时只发群消息，在群消息中 @。机器人不会改变群的消息模式。系统不附带代码、评论或错误详情。发送失败会记录日志，不改变审查结果。
+
+只需要普通群消息时，也可在仓库编辑页单独填写[群自定义机器人](https://open.feishu.cn/document/client-docs/bot-v3/add-custom-bot)的 Webhook 和可选签名密钥。两种方式互斥，切换前需确认替换配置。
 
 ## 验证和限制
 

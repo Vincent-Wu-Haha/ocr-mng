@@ -99,6 +99,7 @@ dialog.repo-delete-dialog[open] {
 <a href="/">{{.L.T "nav.dashboard"}}</a>
 <a href="/hosts">{{.L.T "nav.hosts"}}</a>
 <a href="/llm-providers">{{.L.T "nav.llm_providers"}}</a>
+<a href="/feishu">飞书通知</a>
 <a href="/repos">{{.L.T "nav.repos"}}</a>
 <a href="/runs">{{.L.T "nav.runs"}}</a>
 <a href="/settings">{{.L.T "nav.settings"}}</a>
@@ -444,7 +445,9 @@ none.addEventListener("click",function(e){e.preventDefault();boxes().forEach(fun
 </form>
 {{if .ShowDeleteZone}}
 <section class="card">
-<h2>Feishu · 飞书审查通知</h2>
+<h2>飞书审查通知</h2>
+<p><a class="btn" href="/feishu?repo={{.Repo.ID}}">配置群、话题和 @ 成员</a></p>
+<details><summary>仅发送普通消息 · 群自定义机器人</summary>
 <p>{{if .FeishuEnabled}}已配置，重新保存会替换现有机器人配置。{{else}}未配置。{{end}}审查完成或失败时发送仓库名、PR 链接、状态和问题数。不会发送源码、评论正文或错误日志。</p>
 <form method="post" action="/repos/{{.Repo.ID}}/feishu">
 <label for="hook">群自定义机器人 Webhook</label>
@@ -452,8 +455,9 @@ none.addEventListener("click",function(e){e.preventDefault();boxes().forEach(fun
 <label for="signkey">签名密钥（启用签名校验时填写）</label>
 <input id="signkey" name="signing_secret" type="password" autocomplete="new-password">
 {{if .FeishuEnabled}}<label><input type="checkbox" name="disconnect"> 关闭通知并清除机器人配置</label>{{end}}
-<p><button class="btn" type="submit">保存飞书配置</button></p>
-</form>
+{{if .HasRoute}}<label><input type="checkbox" name="replace_route" required> 用普通机器人替换话题配置，清除已保存的群、成员和文案</label>{{end}}
+<p><button class="btn" type="submit">保存普通机器人</button></p>
+</form></details>
 </section>
 <div class="card danger-zone">
 <h2>{{.L.T "repo.danger_zone"}}</h2>

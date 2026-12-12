@@ -1,9 +1,13 @@
 package web
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jo3qma/ocr-mng/internal/feishu"
 	"github.com/jo3qma/ocr-mng/internal/store"
@@ -19,6 +23,15 @@ func (s *Server) saveFeishu(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	existing, err := s.store.Feishu(r.Context(), id)
+	if err != nil {
+		http.Error(w, "无法读取通知配置", 500)
+		return
+	}
+	if existing.Route != nil && r.FormValue("replace_route") != "on" {
+		http.Error(w, "请确认用普通机器人替换当前话题配置", 409)
+		return
+	}
 	cfg := store.FeishuHook{URL: strings.TrimSpace(r.FormValue("webhook")), Secret: strings.TrimSpace(r.FormValue("signing_secret"))}
 	if r.FormValue("disconnect") == "on" {
 		cfg = store.FeishuHook{}
@@ -31,4 +44,155 @@ func (s *Server) saveFeishu(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, fmt.Sprintf("/repos/%d/edit?flash=updated", id), http.StatusSeeOther)
+}
+
+func (s *Server) feishuPage(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	w.Header().Set("Cache-Control", "no-store")
+	repos, err := s.store.ListRepos(ctx)
+	if err != nil {
+		http.Error(w, "无法读取仓库", 500)
+		return
+	}
+	app, err := s.store.FeishuApp(ctx)
+	if err != nil {
+		http.Error(w, "无法读取应用设置", 500)
+		return
+	}
+	p := s.page(r, "page.repos")
+	p.Title = "飞书通知"
+	data := struct {
+		page
+		Repos            []store.RepoView
+		RepoID           int64
+		Name, AppID      string
+		Legacy, Mismatch bool
+		Route            feishu.Route
+	}{page: p, Repos: repos, AppID: app.ID, Route: feishu.Route{Thread: true, OnSuccess: true, OnFailure: true, Message: feishu.DefaultMessage, Reply: feishu.DefaultReply}}
+	if len(repos) != 0 {
+		id := repos[0].ID
+		if v := r.URL.Query().Get("repo"); v != "" {
+			id, _ = strconv.ParseInt(v, 10, 64)
+		}
+		for _, repo := range repos {
+			if repo.ID == id {
+				data.RepoID = id
+				data.Name = repo.Owner + "/" + repo.Name
+				break
+			}
+		}
+		if data.RepoID == 0 {
+			http.NotFound(w, r)
+			return
+		}
+		cfg, err := s.store.Feishu(ctx, id)
+		if err != nil {
+			http.Error(w, "无法读取仓库通知配置", 500)
+			return
+		}
+		data.Legacy = cfg.URL != ""
+		if cfg.Route != nil {
+			data.Route = *cfg.Route
+			if data.Route.AppID != "" && data.Route.AppID != app.ID {
+				data.Mismatch = true
+				data.Route.Enabled = false
+				data.Route.ChatID = ""
+				data.Route.MemberID = ""
+			}
+		}
+	}
+	switch r.URL.Query().Get("saved") {
+	case "app":
+		data.Flash = "已验证并保存应用凭据，未发送消息。"
+	case "route":
+		data.Flash = "已保存该仓库的通知配置。"
+	}
+	render(w, "feishu", data)
+}
+
+func (s *Server) feishuOptions(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+	defer cancel()
+	app, err := s.store.FeishuApp(ctx)
+	if err != nil {
+		http.Error(w, "无法读取应用设置", 500)
+		return
+	}
+	choices, err := app.List(ctx, r.URL.Query().Get("chat"))
+	if err != nil {
+		http.Error(w, err.Error(), 502)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(choices)
+}
+
+func (s *Server) feishuApp(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 8192)
+	ctx := r.Context()
+	app := feishu.App{ID: strings.TrimSpace(r.PostFormValue("app_id")), Secret: strings.TrimSpace(r.PostFormValue("secret"))}
+	prev, err := s.store.FeishuApp(ctx)
+	if err != nil {
+		http.Error(w, "无法读取应用设置", 500)
+		return
+	}
+	if prev.ID != "" && app.ID != prev.ID && r.PostFormValue("replace") != "on" {
+		http.Error(w, "更换应用会暂停原应用的通知，请确认更换", 409)
+		return
+	}
+	if err := app.Verify(ctx); err != nil {
+		http.Error(w, err.Error(), 400)
+		return
+	}
+	if err := s.store.SaveFeishuApp(ctx, app); err != nil {
+		http.Error(w, "保存失败", 500)
+		return
+	}
+	id, _ := strconv.ParseInt(r.PostFormValue("repo"), 10, 64)
+	http.Redirect(w, r, fmt.Sprintf("/feishu?repo=%d&saved=app", id), http.StatusSeeOther)
+}
+
+func (s *Server) feishuRoute(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 32768)
+	ctx := r.Context()
+	value := func(k string) string { return strings.TrimSpace(r.PostFormValue(k)) }
+	on := func(k string) bool { return value(k) == "on" }
+	id, err := strconv.ParseInt(value("repo"), 10, 64)
+	if err != nil {
+		http.Error(w, "请选择仓库", 400)
+		return
+	}
+	if _, err := s.store.GetRepo(ctx, id); err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	app, err := s.store.FeishuApp(ctx)
+	if err != nil {
+		http.Error(w, "无法读取应用设置", 500)
+		return
+	}
+	if value("app_id") != app.ID {
+		http.Error(w, "应用已变更，请刷新后重新配置", 409)
+		return
+	}
+	cfg, err := s.store.Feishu(ctx, id)
+	if err != nil {
+		http.Error(w, "无法读取配置", 500)
+		return
+	}
+	if cfg.URL != "" && !on("replace_hook") {
+		http.Error(w, "请确认替换普通群机器人", 409)
+		return
+	}
+	route := feishu.Route{AppID: app.ID, ChatID: value("chat"), MemberID: value("member"), Enabled: on("enabled"), Thread: on("thread"), OnSuccess: on("success"), OnFailure: on("failure"), Message: value("message"), Reply: value("reply")}
+	if err := route.Validate(); err != nil {
+		http.Error(w, err.Error(), 400)
+		return
+	}
+	if err := s.store.SaveFeishu(ctx, id, store.FeishuHook{Route: &route}); err != nil {
+		http.Error(w, "保存失败", 500)
+		return
+	}
+	http.Redirect(w, r, fmt.Sprintf("/feishu?repo=%d&saved=route", id), http.StatusSeeOther)
 }
