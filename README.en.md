@@ -1,6 +1,8 @@
+[中文 · 自动审查与飞书通知](README.md) | [Fork setup and limitations](docs/automatic-reviews.md)
+
 # Review Manager (`ocr-mng`)
 
-[日本語](README.md) | **English**
+[日本語](README.ja.md) | **English**
 
 Automatically reviews Pull Requests on GitHub / Gitea with the [Open Code Review](https://github.com/alibaba/open-code-review) (OCR) CLI and posts results as PR comments. This repository provides the management WebUI.
 
@@ -18,7 +20,7 @@ For terminology and domain language, see [`CONTEXT.md`](CONTEXT.md) (Japanese).
 
 ## Requirements
 
-- **Go** 1.25+ (local builds)
+- **Go** 1.26+ (local builds)
 - **Git** >= 2.41 (for OCR and Repo Mirror / Worktree)
 - **OCR CLI** >= v1.8.7 (for `--provider` / `--model` selection)
 - Docker / Compose (when using the published image)
@@ -32,12 +34,11 @@ cp .env.example .env
 # Edit RM_ADMIN_USER / RM_ADMIN_PASSWORD / RM_ENCRYPTION_KEY
 # RM_ENCRYPTION_KEY must be at least 32 bytes
 
-docker compose up -d
+docker compose up -d --build
 ```
 
 By default the WebUI is at `http://localhost:8088` (port `:8080` inside the container).
 
-Image: [`ghcr.io/jo3qma/ocr-mng`](https://github.com/jo3qma/ocr-mng/pkgs/container/ocr-mng)
 
 ## Configuration
 
