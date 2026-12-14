@@ -1,0 +1,81 @@
+{{define "open_pulls"}}
+{{template "head" .}}
+<div class="rm-pagehead">
+<div class="dads-heading" data-size="32"><h1>{{if .Preview}}{{.L.T "pulls.preview"}}{{else}}{{.L.T "pulls.title"}}{{end}} · {{len .Rows}}</h1></div>
+<a class="dads-link" href="{{if .Preview}}/pulls{{else}}/runs{{end}}">{{if .Preview}}{{.L.T "pulls.title"}}{{else}}{{.L.T "nav.runs"}}{{end}}</a>
+</div>
+<div class="rm-card">
+{{if not .Preview}}
+<form class="rm-runs-filters rm-pull-filters" method="get" action="/pulls">
+<label>{{.L.T "runs.filter.repo"}}
+<select name="repo"><option value="">{{.L.T "runs.filter.all"}}</option>
+{{range .Repos}}<option value="{{.ID}}" {{selectedInt $.RepoID .ID}}>{{.Owner}}/{{.Name}}</option>{{end}}</select></label>
+<label>{{.L.T "table.status"}}
+<select name="state"><option value="">{{.L.T "runs.filter.all"}}</option>
+<option value="unreviewed" {{selected .State "unreviewed"}}>{{.L.T "status.unreviewed"}}</option>
+{{range .States}}<option value="{{.}}" {{selected $.State .}}>{{statusLabel .}}</option>{{end}}</select></label>
+<label>{{.L.T "pulls.draft"}}
+<select name="draft"><option value="">{{.L.T "runs.filter.all"}}</option>
+<option value="draft" {{selected .Draft "draft"}}>{{.L.T "pulls.draft"}}</option>
+<option value="ready" {{selected .Draft "ready"}}>{{.L.T "pulls.ready"}}</option></select></label>
+<label>{{.L.T "pulls.updated"}}
+<select name="since"><option value="">{{.L.T "runs.filter.period_all"}}</option>
+<option value="24h" {{selected .Since "24h"}}>{{.L.T "runs.filter.period_24h"}}</option>
+<option value="7d" {{selected .Since "7d"}}>{{.L.T "runs.filter.period_7d"}}</option></select></label>
+<button class="dads-button" data-type="outline" data-size="md">{{.L.T "runs.filter.apply"}}</button>
+<a class="dads-link" href="/pulls">{{.L.T "pulls.reset"}}</a>
+</form>
+{{end}}
+<form action="{{if .Preview}}/pulls/backfill{{else}}/pulls/preview{{end}}" method="post">
+<div class="rm-pagehead">
+{{if .Preview}}
+<p>{{.L.T "pulls.notice"}}</p>
+<button class="dads-button" data-type="solid-fill" data-size="md" name="confirm" value="yes">{{.L.T "pulls.confirm"}} · {{len .Rows}}</button>
+{{else}}
+<p>{{.L.T "pulls.hint"}}</p>
+{{if .Eligible}}<button id="preview" class="dads-button" data-type="solid-fill" data-size="md">{{.L.T "pulls.preview"}} <span id="chosen"></span></button>{{end}}
+{{end}}
+</div>
+{{if .Rows}}
+<div class="dads-table rm-table rm-pulls" data-size="dense" data-row-hover-highlight>
+<table class="dads-table__table" data-cell-border="bottom">
+<thead><tr>
+<th class="dads-table__col-header" scope="col">{{if and (not .Preview) .Eligible}}<input type="checkbox" id="all-pulls" aria-label="{{.L.T "pulls.all"}}">{{end}} {{.L.T "table.repo"}}</th>
+<th class="dads-table__col-header" scope="col">{{.L.T "table.status"}}</th>
+<th class="dads-table__col-header" scope="col">{{.L.T "pulls.versions"}}</th>
+<th class="dads-table__col-header" scope="col">{{.L.T "pulls.updated"}}</th>
+{{if .Preview}}<th class="dads-table__col-header" scope="col">Feishu</th>{{end}}
+</tr></thead>
+<tbody>{{range .Rows}}<tr>
+<td class="rm-stack-main">
+{{if $.Preview}}<input type="hidden" name="item" value="{{.Key}}">{{else if .Eligible}}<input type="checkbox" name="item" value="{{.Key}}" aria-label="{{.Owner}}/{{.Repo}} #{{.Number}}">{{end}}
+<a class="rm-primary-link dads-link" href="{{.URL}}" target="_blank" rel="noreferrer">{{.Owner}}/{{.Repo}} #{{.Number}}</a>
+{{if .Draft}}<span class="dads-chip-label" data-color="gray" data-style="filled-2">{{$.L.T "pulls.draft"}}</span>{{end}}
+<div>{{.Title}}</div></td>
+<td class="rm-stack-status">{{template "status_chip" .Status}}
+{{if .RunID}}<a class="dads-link" href="/runs/{{.RunID}}">#{{.RunID}}</a>{{end}}</td>
+<td><code title="{{.Head}}">{{shortSHA .Head}}</code> / {{if .Success}}<code title="{{.Success}}">{{shortSHA .Success}}</code>{{else}}—{{end}}</td>
+<td>{{formatTimeList .UpdatedAt}}<small>{{$.L.T "pulls.sync"}} {{formatTimeList .ObservedAt}}</small></td>
+{{if $.Preview}}<td><a href="/feishu?repo={{.RepoID}}#repo-{{.RepoID}}" target="_blank" rel="noreferrer">{{$.L.T (printf "pulls.notify.%s" .Notify)}}</a></td>{{end}}
+</tr>{{end}}</tbody></table>
+</div>
+{{else}}<p>{{.L.T "pulls.empty"}}</p>{{end}}
+</form>
+</div>
+{{if and (not .Preview) .Eligible}}
+<script>
+const all = document.getElementById('all-pulls'), items = Array.from(document.querySelectorAll('input[name=item]'));
+function updateCount(){
+ const count=items.filter(item=>item.checked).length;
+ document.getElementById('chosen').textContent=' · '+count;
+ document.getElementById('preview').disabled=!count;
+ all.checked=count===items.length;
+ all.indeterminate=count>0 && !all.checked;
+}
+all.addEventListener('change',()=>{items.forEach(item=>item.checked=all.checked);updateCount()});
+items.forEach(item=>item.addEventListener('change',updateCount));
+updateCount();
+</script>
+{{end}}
+{{template "foot" .}}
+{{end}}

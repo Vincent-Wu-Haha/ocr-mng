@@ -724,6 +724,14 @@ none.addEventListener("click",function(e){e.preventDefault();boxes().forEach(fun
 <p id="repo-trigger-label-hint" class="dads-form-control-label__support-text">{{.L.T "form.trigger_label_auto_hint"}}</p>
 <div class="dads-form-control-label__field"><span class="rm-w-m dads-input-text"><input class="dads-input-text__input" data-size="md" id="repo-trigger-label" name="trigger_label" value="{{.Repo.TriggerLabel}}" required aria-required="true" aria-describedby="repo-trigger-label-hint"></span></div>
 </div>
+{{if eq .Action "/repos"}}
+<div class="dads-form-control-label" data-size="md">
+<label for="initial-poll" class="dads-form-control-label__label">{{.L.T "pulls.initial"}}</label>
+<div class="dads-form-control-label__field"><select class="dads-select__select" data-size="md" id="initial-poll" name="initial_poll">
+<option value="skip">{{.L.T "pulls.skip"}}</option>
+<option value="include" {{selected .Repo.InitialPoll "include"}}>{{.L.T "pulls.include"}}</option>
+</select></div></div>
+{{end}}
 </div>
 <div class="rm-card">
 <div class="dads-heading" data-size="24"><h2>{{.L.T "repo.card_behavior"}}</h2></div>
@@ -903,6 +911,7 @@ if(input){input.addEventListener("input",sync);}
 {{template "flash" .}}
 <div class="rm-pagehead">
 <div class="dads-heading" data-size="32"><h1>{{.L.T "page.runs"}}</h1></div>
+<a class="dads-button" data-type="outline" data-size="md" href="/pulls">{{.L.T "pulls.title"}}</a>
 </div>
 <div class="rm-card">
 {{template "runs_filters" .}}

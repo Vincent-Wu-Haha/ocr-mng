@@ -15,12 +15,14 @@ import (
 var httpClient = &http.Client{Timeout: 60 * time.Second}
 
 type PullRequest struct {
-	Number  int
-	Title   string
-	Body    string
-	BaseRef string
-	HeadSHA string
-	Labels  []string
+	Draft     bool
+	UpdatedAt time.Time
+	Number    int
+	Title     string
+	Body      string
+	BaseRef   string
+	HeadSHA   string
+	Labels    []string
 }
 
 type ReviewComment struct {
@@ -107,10 +109,12 @@ func (c *Client) listOpenPage(ctx context.Context, pat, owner, repo string, page
 		return nil, err
 	}
 	var raw []struct {
-		Number int    `json:"number"`
-		Title  string `json:"title"`
-		Body   string `json:"body"`
-		Base   struct {
+		Draft     bool      `json:"draft"`
+		UpdatedAt time.Time `json:"updated_at"`
+		Number    int       `json:"number"`
+		Title     string    `json:"title"`
+		Body      string    `json:"body"`
+		Base      struct {
 			Ref string `json:"ref"`
 		} `json:"base"`
 		Head struct {
@@ -130,12 +134,14 @@ func (c *Client) listOpenPage(ctx context.Context, pat, owner, repo string, page
 			labels = append(labels, l.Name)
 		}
 		out = append(out, PullRequest{
-			Number:  pr.Number,
-			Title:   pr.Title,
-			Body:    pr.Body,
-			BaseRef: pr.Base.Ref,
-			HeadSHA: pr.Head.SHA,
-			Labels:  labels,
+			Number:    pr.Number,
+			Draft:     pr.Draft,
+			UpdatedAt: pr.UpdatedAt,
+			Title:     pr.Title,
+			Body:      pr.Body,
+			BaseRef:   pr.Base.Ref,
+			HeadSHA:   pr.Head.SHA,
+			Labels:    labels,
 		})
 	}
 	return out, nil

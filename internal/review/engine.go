@@ -137,6 +137,7 @@ func (e *Engine) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			e.tryDispatch(ctx)
 			e.pollAll(ctx)
 		case <-retention.C:
 			gs, err := e.store.GetGlobalSettings(ctx)
@@ -150,6 +151,26 @@ func (e *Engine) Run(ctx context.Context) {
 }
 
 const dispatchTimeout = 30 * time.Second
+
+// Dispatch fills available slots after a settings change or a batch submission.
+func (e *Engine) Dispatch(ctx context.Context) { e.tryDispatch(ctx) }
+
+func (e *Engine) Backfill(ctx context.Context, items []store.Revision) error {
+	for _, item := range items {
+		repo, _, _, pr, base, err := e.fetchPR(ctx, item.RepoID, item.Number)
+		if err != nil {
+			return fmt.Errorf("verify PR #%d: %w", item.Number, err)
+		}
+		if !repo.Enabled || repo.TriggerLabel != store.AutoTrigger || pr.Number != item.Number || pr.HeadSHA != item.Head || base != item.Base {
+			return store.ErrPullChanged
+		}
+	}
+	if err := e.store.QueueBackfills(ctx, items); err != nil {
+		return err
+	}
+	e.tryDispatch(ctx)
+	return nil
+}
 
 func (e *Engine) tryDispatch(parent context.Context) {
 	e.dispatchMu.Lock()
@@ -241,15 +262,27 @@ func (e *Engine) pollRepo(ctx context.Context, repo store.RepoView) error {
 	if err != nil {
 		return err
 	}
+	inventory := make([]store.OpenPull, 0, len(prs))
 	for _, pr := range prs {
+		base := pr.BaseRef
+		if base == "" {
+			base = repo.DefaultBranch
+		}
+		inventory = append(inventory, store.OpenPull{
+			Revision: store.Revision{RepoID: repo.ID, Number: pr.Number, Head: pr.HeadSHA, Base: base},
+			Title:    pr.Title, Draft: pr.Draft, UpdatedAt: pr.UpdatedAt,
+		})
+	}
+	queued, err := e.store.SyncOpenPulls(ctx, repo.Repo, inventory)
+	if err != nil {
+		return err
+	}
+	if queued > 0 {
+		e.tryDispatch(ctx)
+	}
+	for i, pr := range prs {
 		if repo.TriggerLabel == store.AutoTrigger {
-			if pr.Number <= 0 || pr.HeadSHA == "" {
-				continue
-			}
-			base := pr.BaseRef
-			if base == "" {
-				base = repo.DefaultBranch
-			}
+			base := inventory[i].Base
 			created, err := e.store.QueueRevision(ctx, repo.ID, pr.Number, pr.HeadSHA, base)
 			if err != nil {
 				return err
@@ -327,6 +360,10 @@ func (e *Engine) runReview(run store.ReviewRun) {
 		return
 	}
 
+	if run.TriggerKind == store.TriggerBackfill && (repo.TriggerLabel != store.AutoTrigger || run.BaseRef != baseRef) {
+		e.finishFailed(ctx, run, repo, pr, store.ErrPullChanged)
+		return
+	}
 	if repo.TriggerLabel == store.AutoTrigger && (!repo.Enabled || (run.TriggerKind != "manual" && pr.HeadSHA != run.HeadSHA)) {
 		e.finishFailed(ctx, run, repo, pr, fmt.Errorf("disabled or superseded revision"))
 		return
@@ -438,7 +475,7 @@ func (e *Engine) executeReview(ctx context.Context, repo store.RepoView, client 
 		if err != nil {
 			return err
 		}
-		if run.TriggerKind != "manual" && state.Base == baseRef && gitwork.CanContinue(ctx, ws.WorktreeDir, state.Head, pr.HeadSHA) {
+		if run.TriggerKind != "manual" && run.TriggerKind != store.TriggerBackfill && state.Base == baseRef && gitwork.CanContinue(ctx, ws.WorktreeDir, state.Head, pr.HeadSHA) {
 			fromRef = state.Head
 		}
 	}

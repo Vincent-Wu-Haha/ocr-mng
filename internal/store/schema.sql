@@ -82,6 +82,7 @@ CREATE TABLE IF NOT EXISTS review_runs (
     base_ref TEXT NOT NULL,
     status TEXT NOT NULL CHECK (status IN ('pending', 'running', 'success', 'failed')),
     trigger_kind TEXT NOT NULL CHECK (trigger_kind IN ('label', 'manual')),
+    is_backfill INTEGER NOT NULL DEFAULT 0,
     error_message TEXT,
     comment_url TEXT,
     ocr_output_path TEXT,
@@ -119,3 +120,22 @@ CREATE TABLE IF NOT EXISTS feishu_app (
     id INTEGER PRIMARY KEY CHECK (id=1),
     encrypted TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS initial_polls (
+    repo_id INTEGER PRIMARY KEY REFERENCES repos(id) ON DELETE CASCADE,
+    include_existing INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS open_pulls (
+    repo_id INTEGER NOT NULL REFERENCES repos(id) ON DELETE CASCADE,
+    pr_number INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    draft INTEGER NOT NULL,
+    head_sha TEXT NOT NULL,
+    base_ref TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    observed_at TEXT NOT NULL,
+    skipped INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (repo_id, pr_number)
+);
+CREATE INDEX IF NOT EXISTS idx_review_runs_pull ON review_runs(repo_id,pr_number,id);

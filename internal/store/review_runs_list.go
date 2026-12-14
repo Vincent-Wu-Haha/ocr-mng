@@ -35,7 +35,8 @@ func reviewRunListWhere(opts ReviewRunListOpts) (string, []any) {
 }
 
 const reviewRunListSelect = `
-	SELECT rr.id, rr.repo_id, rr.pr_number, rr.head_sha, rr.base_ref, rr.status, rr.trigger_kind, rr.error_message,
+	SELECT rr.id, rr.repo_id, rr.pr_number, rr.head_sha, rr.base_ref, rr.status,
+        CASE WHEN rr.is_backfill THEN 'backfill' ELSE rr.trigger_kind END, rr.error_message,
 		rr.comment_url, rr.ocr_output_path, rr.llm_provider_name, rr.llm_model_name, rr.started_at, rr.finished_at, rr.created_at,
 		r.owner, r.name
 	FROM review_runs rr
