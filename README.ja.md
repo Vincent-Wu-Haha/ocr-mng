@@ -49,7 +49,7 @@ docker compose up -d --build
 | `RM_ENCRYPTION_KEY` | Yes | Host/Repo PAT・LLM API キー暗号化用（32 バイト以上） |
 | `RM_LISTEN_ADDR` | No | 待受アドレス（既定 `:8080`） |
 | `RM_DATA_DIR` | No | SQLite・ミラー等のデータディレクトリ（既定 `/data`） |
-| `RM_TIMEZONE` | No | WebUI の日時表示タイムゾーン（IANA 名。既定 `Asia/Tokyo`） |
+| `RM_TIMEZONE` | No | WebUI の日時表示タイムゾーン（IANA 名。既定 `Asia/Shanghai`） |
 | `RM_OCR_BINARY` | No | OCR 実行ファイル名（既定 `ocr`） |
 
 `.env.example` も参照してください。

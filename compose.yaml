@@ -7,6 +7,7 @@ services:
       RM_ADMIN_PASSWORD: ${RM_ADMIN_PASSWORD:-}
       RM_ADMIN_USER: ${RM_ADMIN_USER:-}
       RM_ENCRYPTION_KEY: ${RM_ENCRYPTION_KEY:-}
+      RM_TIMEZONE: ${RM_TIMEZONE:-Asia/Shanghai}
     volumes:
       - rm-data:/data
     restart: unless-stopped

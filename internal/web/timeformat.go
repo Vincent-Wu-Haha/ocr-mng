@@ -15,7 +15,7 @@ import (
 	"github.com/jo3qma/ocr-mng/internal/web/i18n"
 )
 
-const defaultUITimezone = "Asia/Tokyo"
+const defaultUITimezone = "Asia/Shanghai"
 
 var (
 	uiTZ     *time.Location
@@ -29,11 +29,11 @@ func loadUITimezone() *time.Location {
 	}
 	loc, err := time.LoadLocation(name)
 	if err != nil {
-		slog.Warn("invalid RM_TIMEZONE, using Asia/Tokyo", "value", name, "err", err)
+		slog.Warn("invalid RM_TIMEZONE, using default", "value", name, "default", defaultUITimezone, "err", err)
 		loc, err = time.LoadLocation(defaultUITimezone)
 		if err != nil {
-			slog.Warn("fallback timezone unavailable, using fixed JST", "err", err)
-			loc = time.FixedZone("JST", 9*60*60)
+			slog.Warn("fallback timezone unavailable, using fixed UTC+8", "err", err)
+			loc = time.FixedZone("CST", 8*60*60)
 		}
 	}
 	if loc == nil {

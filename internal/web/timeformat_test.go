@@ -11,20 +11,31 @@ import (
 )
 
 func TestUITimezoneDefaultAndUTC(t *testing.T) {
+	t.Cleanup(resetUITimezone)
+	started := time.Date(2026, 12, 14, 3, 22, 8, 0, time.UTC)
 	t.Setenv("RM_TIMEZONE", "")
 	resetUITimezone()
-	if got := uiTimezone().String(); got != "Asia/Tokyo" {
+	if got := uiTimezone().String(); got != "Asia/Shanghai" {
 		t.Fatalf("default zone: %q", got)
+	}
+
+	if got := formatTimeDetail(&started); got != "2026-12-14 11:22 CST" {
+		t.Fatalf("default detail: %q", got)
+	}
+	list := string(formatTimeList(started, i18n.New("en")))
+	if !strings.Contains(list, `title="2026-12-14 11:22 CST"`) || !strings.Contains(list, `datetime="2026-12-14T03:22:08Z"`) {
+		t.Fatalf("default list: %q", list)
 	}
 
 	t.Setenv("RM_TIMEZONE", "UTC")
 	resetUITimezone()
-	if got := uiTimezone().String(); got != "UTC" {
-		t.Fatalf("UTC zone: %q", got)
+	if got := formatTimeDetail(started); got != "2026-12-14 03:22 UTC" {
+		t.Fatalf("UTC detail: %q", got)
 	}
 }
 
 func TestUITimezoneInvalidFallsBack(t *testing.T) {
+	t.Cleanup(resetUITimezone)
 	var buf bytes.Buffer
 	h := slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn})
 	old := slog.Default()
@@ -33,7 +44,7 @@ func TestUITimezoneInvalidFallsBack(t *testing.T) {
 
 	t.Setenv("RM_TIMEZONE", "Not/AZone")
 	resetUITimezone()
-	if got := uiTimezone().String(); got != "Asia/Tokyo" {
+	if got := uiTimezone().String(); got != "Asia/Shanghai" {
 		t.Fatalf("fallback zone: %q", got)
 	}
 	if !strings.Contains(buf.String(), "invalid RM_TIMEZONE") {
