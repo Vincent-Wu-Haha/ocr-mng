@@ -18,6 +18,7 @@ const (
 	NavHosts     = "hosts"
 	NavLLM       = "llm"
 	NavSettings  = "settings"
+	NavFeishu    = "feishu"
 )
 
 type breadcrumbItem struct {

@@ -4,6 +4,7 @@
 <li class="dads-horizontal-menu__item"><a class="dads-horizontal-menu__item-inner" href="/repos"{{if eq $.NavActive "repos"}} aria-current="page"{{end}}><span class="dads-horizontal-menu__label">{{$.L.T "nav.repos"}}</span></a></li>
 <li class="dads-horizontal-menu__item"><a class="dads-horizontal-menu__item-inner" href="/hosts"{{if eq $.NavActive "hosts"}} aria-current="page"{{end}}><span class="dads-horizontal-menu__label">{{$.L.T "nav.hosts"}}</span></a></li>
 <li class="dads-horizontal-menu__item"><a class="dads-horizontal-menu__item-inner" href="/llm-providers"{{if eq $.NavActive "llm"}} aria-current="page"{{end}}><span class="dads-horizontal-menu__label">{{$.L.T "nav.llm_providers"}}</span></a></li>
+<li class="dads-horizontal-menu__item"><a class="dads-horizontal-menu__item-inner" href="/feishu"{{if eq $.NavActive "feishu"}} aria-current="page"{{end}}><span class="dads-horizontal-menu__label">飞书通知</span></a></li>
 <li class="dads-horizontal-menu__item"><a class="dads-horizontal-menu__item-inner" href="/settings"{{if eq $.NavActive "settings"}} aria-current="page"{{end}}><span class="dads-horizontal-menu__label">{{$.L.T "nav.settings"}}</span></a></li>
 {{end}}
 
@@ -13,6 +14,7 @@
 <li><a class="dads-menu-list__item" href="/repos" data-type="standard" data-size="regular"{{if eq $.NavActive "repos"}} data-current aria-current="page"{{end}}><span class="dads-menu-list__label">{{$.L.T "nav.repos"}}</span></a></li>
 <li><a class="dads-menu-list__item" href="/hosts" data-type="standard" data-size="regular"{{if eq $.NavActive "hosts"}} data-current aria-current="page"{{end}}><span class="dads-menu-list__label">{{$.L.T "nav.hosts"}}</span></a></li>
 <li><a class="dads-menu-list__item" href="/llm-providers" data-type="standard" data-size="regular"{{if eq $.NavActive "llm"}} data-current aria-current="page"{{end}}><span class="dads-menu-list__label">{{$.L.T "nav.llm_providers"}}</span></a></li>
+<li><a class="dads-menu-list__item" href="/feishu" data-type="standard" data-size="regular"{{if eq $.NavActive "feishu"}} data-current aria-current="page"{{end}}><span class="dads-menu-list__label">飞书通知</span></a></li>
 <li><a class="dads-menu-list__item" href="/settings" data-type="standard" data-size="regular"{{if eq $.NavActive "settings"}} data-current aria-current="page"{{end}}><span class="dads-menu-list__label">{{$.L.T "nav.settings"}}</span></a></li>
 {{end}}
 
@@ -682,7 +684,7 @@ none.addEventListener("click",function(e){e.preventDefault();boxes().forEach(fun
 <th class="dads-table__col-header" scope="col">{{.L.T "table.label"}}</th>
 <th class="dads-table__col-header" scope="col">{{.L.T "table.enabled"}}</th>
 </tr></thead><tbody>{{range .Repos}}<tr>
-<td class="rm-stack-main"><a class="rm-primary-link dads-link" href="/repos/{{.ID}}/edit">{{.Owner}}/{{.Name}}</a></td>
+<td class="rm-stack-main"><a class="rm-primary-link dads-link" href="/repos/{{.ID}}/edit">{{.Owner}}/{{.Name}}</a> · <a class="dads-link" href="/feishu?repo={{.ID}}#repo-{{.ID}}">飞书通知</a></td>
 <td class="rm-stack-status">{{.HostName}}</td>
 <td class="rm-stack-extra">{{.TriggerLabel}}</td>
 <td class="rm-stack-extra">{{if .Enabled}}{{$.L.T "yes"}}{{else}}{{$.L.T "no"}}{{end}}</td>
@@ -798,6 +800,21 @@ none.addEventListener("click",function(e){e.preventDefault();boxes().forEach(fun
 </form>
 {{if .ShowDeleteZone}}
 <div class="rm-form">
+<section class="rm-card">
+<h2>飞书审查通知</h2>
+<p><a class="dads-button" data-type="solid-fill" data-size="md" href="/feishu?repo={{.Repo.ID}}#repo-{{.Repo.ID}}">配置群、话题和 @ 成员</a></p>
+<details><summary>仅发送普通消息 · 群自定义机器人</summary>
+<p>{{if .FeishuEnabled}}已配置，重新保存会替换现有机器人配置。{{else}}未配置。{{end}}审查完成或失败时发送仓库名、PR 链接、状态和问题数。不会发送源码、评论正文或错误日志。</p>
+<form method="post" action="/repos/{{.Repo.ID}}/feishu">
+<label for="hook">群自定义机器人 Webhook</label>
+<input id="hook" name="webhook" type="password" placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/…" autocomplete="new-password">
+<label for="signkey">签名密钥（启用签名校验时填写）</label>
+<input id="signkey" name="signing_secret" type="password" autocomplete="new-password">
+{{if .FeishuEnabled}}<label for="bot-disconnect"><input id="bot-disconnect" type="checkbox" name="disconnect"> 关闭通知并清除机器人配置</label>{{end}}
+{{if .HasRoute}}<label for="bot-replace_route"><input id="bot-replace_route" type="checkbox" name="replace_route" required> 用普通机器人替换话题配置，清除已保存的群、成员和文案</label>{{end}}
+<p><button class="dads-button" data-type="solid-fill" data-size="md" type="submit">保存普通机器人</button></p>
+</form></details>
+</section>
 <div class="rm-card rm-danger">
 <h2>{{.L.T "repo.danger_zone"}}</h2>
 <p>{{.L.T "repo.delete_scope_remote"}}</p>

@@ -1,0 +1,303 @@
+{{define "feishu"}}
+{{template "head" .}}
+<style>
+.fs {color:#17243b;line-height:1.55}
+.fs h1 {font-size:1.55rem;margin-bottom:.25rem}
+.fs h2,.fs summary {font-size:1.05rem;font-weight:650;margin:0}
+.fs summary {cursor:pointer}
+.fs small,.fs .hint {color:#54647c;font-size:.87rem;font-weight:400}
+.fs .cols {display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:1rem}
+.fs .row {display:flex;align-items:center;gap:1rem;flex-wrap:wrap}
+.fs .row label {margin:0}
+.fs button,.fs .btn {display:inline-block;cursor:pointer;background:#2563eb;color:white;border:none;border-radius:6px;text-decoration:none;padding:.5rem 1rem;font:inherit}
+.fs label {display:block;margin-top:.75rem;font-weight:600}
+.fs :is(input:not([type=checkbox]),select,textarea) {width:100%;box-sizing:border-box;margin-top:.25rem}
+.fs .card {background:white;border-radius:8px;margin-bottom:1rem;padding:1rem 1.2rem;border:1px solid #e1e6ef;box-shadow:none}
+.fs :is(input:not([type=checkbox]),select,textarea) {font:inherit;font-size:.93rem;color:inherit;border:1px solid #b9c5d5;border-radius:6px;background:#fff;padding:.57rem}
+.fs textarea {resize:vertical}
+.fs .status {background:#eef2fa;border-radius:12px;padding:.2rem .65rem;font-size:.82rem}
+.fs .ok {color:#046345;background:#e1f7ee}
+.fs .notice {background:#fffae9;color:#805008;padding:.6rem;border-radius:5px}
+.fs .sample {background:#f2f6fc;padding:1rem;border-radius:8px}
+.fs .bubble {background:white;padding:.8rem;white-space:pre-wrap;overflow-wrap:anywhere;border-radius:6px;margin:.6rem 0}
+.fs .follow {border-left:3px solid #9bb8eb;margin-left:1rem;color:#204b89}
+.fs hr {border:0;border-top:1px solid #e1e6ef;margin:1rem 0}
+.fs button:disabled {opacity:.6}
+
+.fs .title {justify-content:space-between;gap:.5rem}
+.fs .link {color:#205bc6;background:none;padding:.3rem 0;font-size:.9rem}
+.fs .rules {padding:0;overflow:hidden}
+.fs .rules .title {padding:1.1rem 1.2rem .35rem}
+.fs #directory {margin:0;padding:0 1.2rem 1rem}
+.fs .grid {display:grid;grid-template-columns:1.1fr 1fr 1fr 4rem 5rem;gap:.85rem;align-items:center}
+.fs .grid>* {min-width:0;margin:0;overflow-wrap:anywhere}
+.fs .grid select {margin:0;width:100%;text-overflow:ellipsis}
+.fs .labels {color:#56647c;background:#f5f7fb;font-size:.86rem;padding:.6rem 1.2rem}
+.fs .binding {padding:1.1rem 1.2rem;border-top:1px solid #e3e8f0;scroll-margin-top:1rem}
+.fs .binding.current {box-shadow:inset 3px 0 #2563eb}
+.fs .binding fieldset {border:0;min-width:0;margin:0;padding:0}
+.fs .binding :is(summary,.caption) {color:#285ba9;font-size:.88rem;font-weight:500}
+.fs .binding .below {display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:.6rem;margin-top:.8rem}
+.fs .binding details {margin-top:.75rem}
+.fs .binding .options {border-top:1px solid #edf0f5;padding-top:1rem;margin-top:.8rem}
+.fs .binding .host {font-size:.8rem;color:#66758e;margin-top:.2rem}
+.fs .binding .msg {color:#54647c;font-size:.85rem;overflow-wrap:anywhere}
+.fs .binding .msg.error {color:#af2b29}
+.fs .binding[data-dirty] .msg {font-weight:600}
+.fs .binding .save {padding:.53rem .8rem}
+.fs .caption {display:none}
+.fs input[type=checkbox]{accent-color:#2563eb}
+.fs .toggle input{width:1.12rem;height:1.12rem;vertical-align:middle}
+.fs .status{white-space:nowrap;display:inline-block}
+.fs .toggle{cursor:pointer}
+.fs .sample h2 {margin-bottom:.4rem}
+@media(max-width:760px){
+.fs .cols{grid-template-columns:1fr}
+.fs .grid{grid-template-columns:minmax(0,1fr) auto}
+.fs .labels{display:none}
+.fs .grid .identity,.fs .grid .choice{grid-column:1/-1}
+.fs .caption{display:block;margin-bottom:.2rem}
+.fs .grid .toggle .caption{display:inline}
+.fs .binding{padding:1rem}
+.fs .row{gap:.65rem}
+}
+</style>
+<div class="fs">
+<h1>飞书通知</h1>
+<p class="hint">按仓库选择接收群和要 @ 的成员。每行独立保存，互不影响。</p>
+{{if .Flash}}<p role="status" class="card ok">{{.Flash}}</p>{{end}}
+<details class="card" {{if not .AppID}}open{{end}}>
+<summary>应用机器人　{{if .AppID}}<span class="status ok">已保存 · {{.AppID}}</span>{{else}}<span class="status">待配置</span>{{end}}　<small>仅应用凭据共用</small></summary>
+<p class="hint">在<a href="https://open.feishu.cn/app" target="_blank" rel="noreferrer">飞书开放平台</a>创建企业自建应用，开启机器人。授予以应用身份发送消息、读取群列表和群成员的权限，发布后将机器人加入目标群。已知 ID 时可手动填写群和成员。</p>
+<form method="post" action="/feishu/app">
+<input type="hidden" name="repo" value="{{.RepoID}}">
+<div class="cols">
+<label>App ID<input name="app_id" placeholder="cli_…" value="{{.AppID}}" required></label>
+<label>App Secret<input name="secret" type="password" autocomplete="new-password" placeholder="{{if .AppID}}已加密保存，更新时重新输入{{else}}仅在此处填写{{end}}" required></label>
+</div>
+{{if .AppID}}<label><input type="checkbox" name="replace"> 更换 App ID 时暂停原应用的通知</label>{{end}}
+<p class="row"><button>验证并保存应用</button><small>只验证凭据，不发消息。请先保存应用，再编辑仓库规则。</small></p>
+</form>
+</details>
+<section class="card rules" data-app="{{.AppID}}">
+<div class="row title">
+<h2>仓库通知规则　<small>{{len .Rows}} 个仓库</small></h2>
+<div class="row">
+{{if and .AppID .Rows}}<button type="button" class="link" id="refresh">刷新群和成员</button>{{end}}
+<a class="btn" href="/repos/new">＋ 添加仓库</a>
+</div>
+</div>
+<p id="directory" role="status" class="hint">{{if not .Rows}}先添加要审查的仓库，再为每个仓库配置飞书通知。{{else if .AppID}}正在读取机器人加入的群…{{else}}请先保存应用，或展开下方设置手动填写 ID 并保存草稿。{{end}}</p>
+{{if .Rows}}
+<div class="grid labels" aria-hidden="true"><span>仓库</span><span>目标群</span><span>@ 群成员（可选）</span><span>启用</span><span>操作</span></div>
+{{range .Rows}}
+<form method="post" action="/feishu/route" id="repo-{{.ID}}" aria-label="{{.Name}} 通知规则" class="binding{{if eq $.RepoID .ID}} current{{end}}" data-repo="{{.Name}}">
+<fieldset>
+<input type="hidden" name="repo" value="{{.ID}}">
+<input type="hidden" name="app_id" value="{{$.AppID}}">
+<div class="grid">
+<div class="identity"><strong>{{.Name}}</strong><div class="host">{{.Host}}</div></div>
+<label class="choice"><span class="caption">目标群</span>
+<select class="groups" disabled aria-label="{{.Name}} 目标群"><option>请选择群</option></select></label>
+<label class="choice"><span class="caption">@ 群成员（可选）</span>
+<select class="people" disabled aria-label="{{.Name}} @ 群成员"><option>请先选择群</option></select></label>
+<label class="toggle"><input aria-label="启用 {{.Name}} 的通知" type="checkbox" name="enabled" {{checked .Route.Enabled}} {{if not $.AppID}}disabled{{end}}> <span class="caption">启用通知</span></label>
+<button class="save" type="submit" aria-label="保存仓库配置 · {{.Name}}">保存</button>
+</div>
+<div class="below">
+<span class="status {{if .Route.Enabled}}ok{{end}}">{{if .Legacy}}普通群机器人{{else if .Mismatch}}需重新绑定{{else if .Route.Enabled}}已启用{{else if .Saved}}已关闭{{else}}未配置{{end}}</span>
+<span class="msg" role="status"></span>
+</div>
+{{if .Mismatch}}<p class="notice replace">应用已变更。请重新选择群和成员，再启用通知。</p>{{end}}
+{{if .Legacy}}<label class="notice replace"><input name="replace_hook" type="checkbox" required> 确认用应用机器人替换此仓库的普通群机器人。</label>{{end}}
+<details class="more" {{if not $.AppID}}open{{end}}>
+<summary>触发条件、话题和消息预览</summary>
+<div class="cols options">
+<div>
+<div class="row">
+<label><input type="checkbox" name="success" {{checked .Route.OnSuccess}}> 审查完成</label>
+<label><input type="checkbox" name="failure" {{checked .Route.OnFailure}}> 审查失败</label>
+</div>
+<label>群消息<textarea name="message" rows="3" required>{{.Route.Message}}</textarea></label>
+<small>可用变量含 {repo} 仓库、{pr} 编号、{status} 状态、{count} 问题数、{link} 链接。</small>
+<label><input type="checkbox" name="thread" {{checked .Route.Thread}}> 在话题回复中 @ 成员</label>
+<label class="replyBox">话题首条回复<textarea name="reply" rows="2">{{.Route.Reply}}</textarea></label>
+<small>关闭话题后，所选成员会在群消息中被 @。</small>
+<details class="manual" {{if not $.AppID}}open{{end}}><summary>查看或手动填写 ID</summary>
+<label>群 ID<input name="chat" value="{{.Route.ChatID}}" placeholder="oc_…" pattern="oc_[a-zA-Z0-9_\-]+"></label>
+<label>成员 Open ID<input name="member" value="{{.Route.MemberID}}" placeholder="ou_…" pattern="ou_[a-zA-Z0-9_\-]+"></label>
+</details>
+</div>
+<div>
+<div class="sample">
+<h2>消息预览　<small>示例数据</small></h2>
+<strong class="destination"></strong>
+<div class="bubble root"></div>
+<div class="topic"><small>话题 · 1 条回复</small><div class="bubble follow"></div></div>
+</div>
+<p class="hint">保存仅影响 {{.Name}} 后续的审查。预览和保存都不会向群里发送消息。</p>
+</div>
+</div>
+</details>
+</fieldset>
+</form>
+{{end}}
+{{end}}
+</section>
+<script>
+(function(){
+ const rules=document.querySelector('.fs .rules');
+ const rows=Array.from(rules.querySelectorAll('.binding'));
+ const refresh=document.getElementById('refresh');
+ const directory=document.getElementById('directory');
+ const cache=new Map();
+ let chats=[];
+ // Share each directory request across repositories, never their selections.
+ function choices(group){
+   if(!cache.has(group)){
+     const pending=fetch('/feishu/options?chat='+encodeURIComponent(group),{cache:'no-store'})
+       .then(async res=>{
+         if(!res.ok)throw new Error((await res.text()).slice(0,180));
+         const list=await res.json();
+         return list.sort((a,b)=>a.name.localeCompare(b.name,'zh'));
+       });
+     cache.set(group,pending);
+     pending.catch(()=>{if(cache.get(group)===pending)cache.delete(group)});
+   }
+   return cache.get(group);
+ }
+ function fill(select,input,items,empty){
+   select.replaceChildren(new Option(empty,''));
+   for(const item of items)select.add(new Option(item.name||item.id,item.id));
+   const missing=input.value && !items.some(i=>i.id===input.value);
+   if(missing){
+     const unmatched=new Option('未匹配 · '+input.value,input.value);
+     unmatched.dataset.unmatched='true';
+     select.add(unmatched);
+   }
+   select.value=input.value;
+   select.disabled=false;
+   return missing;
+ }
+ function bind(form){
+   const get=cls=>form.querySelector('.'+cls);
+   const field=name=>form.elements.namedItem(name);
+   const chat=field('chat'),member=field('member'),enabled=field('enabled');
+   const groups=get('groups'),people=get('people'),msg=get('msg'),save=get('save');
+   const named=(select,input)=>select.value && select.value===input.value ? select.selectedOptions[0].text : input.value;
+   function say(text,error=false){
+     msg.classList.toggle('error',error);
+     msg.textContent=text;
+   }
+   function preview(){
+     const thread=field('thread').checked, failure=!field('success').checked && field('failure').checked;
+     const demo={repo:form.dataset.repo,pr:'42',status:failure?'审查失败':'审查完成',count:failure?'—':'2',link:'https://git.example.com/'+form.dataset.repo+'/pulls/42'};
+     const expand=name=>field(name).value.replace(/\{(repo|pr|status|count|link)\}/g,(_,key)=>demo[key]);
+     const at=member.value?'@'+named(people,member)+' ':'';
+     get('destination').textContent=named(groups,chat)||'目标群';
+     get('root').textContent=(thread?'':at)+expand('message');
+     get('topic').hidden=get('replyBox').hidden=!thread;
+     field('reply').required=thread;
+     get('follow').textContent=at+expand('reply');
+   }
+   let generation=0;
+   async function loadMembers(){
+     const request=++generation,group=chat.value;
+     people.disabled=true;
+     people.replaceChildren(new Option(group?'正在读取…':'请先选择群',''));
+     preview();
+     if(!group || !rules.dataset.app){
+       people.replaceChildren(new Option(group?'请先保存应用':'请先选择群',''));
+       return;
+     }
+     try{
+       const members=await choices(group);
+       if(request!==generation || group!==chat.value)return;
+       const missing=fill(people,member,members,'不 @ 成员');
+       if(missing)say('该成员不在当前列表中，请重新选择。',true);
+       else if(!members.length)say('没有可选成员，请检查机器人权限。',true);
+     }catch(err){
+       if(request!==generation || group!==chat.value)return;
+       people.replaceChildren(new Option('读取失败',''));
+       say('成员读取失败，请刷新或手动填写 ID。'+err.message,true);
+     }
+     preview();
+   }
+   function switchGroup(id){
+     chat.value=id;
+     member.value='';
+     groups.value=id;
+     loadMembers();
+   }
+   groups.onchange=()=>switchGroup(groups.value);
+   chat.oninput=()=>{
+     generation++;
+     groups.value=chat.value;
+     member.value='';
+     people.disabled=true;
+     people.replaceChildren(new Option('请先选择群',''));
+   };
+   chat.onchange=()=>{if(!chat.value || chat.validity.valid)loadMembers()};
+   people.onchange=()=>{member.value=people.value;preview()};
+   member.oninput=()=>{people.value=member.value};
+   form.addEventListener('input',()=>{
+     form.dataset.dirty='true';
+     say('有未保存的修改');
+     preview();
+   });
+   form.addEventListener('invalid',e=>{
+     get('more').open=true;
+     if(e.target===chat||e.target===member)get('manual').open=true;
+   },true);
+   form.onsubmit=async event=>{
+     event.preventDefault();
+     if(enabled.checked && !chat.value){say('启用通知前，请选择目标群。',true);groups.focus();return}
+     if(enabled.checked && member.value && !people.disabled && people.selectedOptions[0]?.dataset.unmatched){
+       say('请重新选择该群的成员，或选择不 @ 成员。',true);return;
+     }
+     const body=new URLSearchParams(new FormData(form));
+     const fields=form.querySelector('fieldset');
+     fields.disabled=true;
+     save.textContent='保存中';
+     say('');
+     try{
+       const response=await fetch(form.action,{method:'POST',headers:{Accept:'application/json'},body});
+       if(!response.ok)throw new Error((await response.text()).slice(0,180));
+       const result=await response.json();
+       if(String(result.repo)!==field('repo').value)throw new Error('无法确认仓库，请刷新后检查。');
+       get('status').textContent=result.enabled?'已启用':'已关闭';
+       get('status').classList.toggle('ok',result.enabled);
+       get('replace')?.remove();
+       delete form.dataset.dirty;
+       say('已保存 · '+(result.enabled?'下次审查生效':'通知已关闭'));
+     }catch(err){say('保存失败，'+err.message,true)}
+     finally{fields.disabled=false;save.textContent='保存'}
+   };
+   preview();
+   return ()=>{
+     if(!form.dataset.dirty)say('');
+     if(fill(groups,chat,chats,'请选择群'))say('未找到已保存的群，请检查机器人是否已加入。',true);
+     return loadMembers();
+   };
+ }
+ const updates=rows.map(bind);
+ async function reload(){
+   refresh.disabled=true;
+   directory.textContent='正在读取机器人加入的群…';
+   cache.clear();
+   try{
+     chats=await choices('');
+     directory.textContent=chats.length?'可选群 '+chats.length+' 个。需要其他群时，将机器人加入对应群后刷新即可。':'暂无可选群。请在飞书群设置 → 群机器人中添加应用机器人，再点「刷新群和成员」。';
+     await Promise.all(updates.map(update=>update()));
+   }catch(err){directory.textContent='读取群列表失败，'+err.message}
+   finally{refresh.disabled=false}
+ }
+ if(refresh){refresh.onclick=reload;reload()}
+ window.addEventListener('beforeunload',event=>{
+   if(rules.querySelector('[data-dirty]')){event.preventDefault();event.returnValue=true}
+ });
+})();
+</script>
+</div>
+{{template "foot" .}}
+{{end}}

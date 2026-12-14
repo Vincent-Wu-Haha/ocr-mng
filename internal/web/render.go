@@ -13,7 +13,7 @@ import (
 	"github.com/jo3qma/ocr-mng/internal/web/i18n"
 )
 
-//go:embed templates/pages.html
+//go:embed templates/*.html
 var pagesFS embed.FS
 
 type summaryRow struct {
@@ -89,7 +89,7 @@ var baseTemplateFuncs = template.FuncMap{
 }
 
 var pageTemplates = template.Must(
-	template.New("").Funcs(localeTemplateFuncs(i18n.New("ja"))).ParseFS(pagesFS, "templates/pages.html"),
+	template.New("").Funcs(localeTemplateFuncs(i18n.New("ja"))).ParseFS(pagesFS, "templates/*.html"),
 )
 
 func localeTemplateFuncs(loc i18n.Localizer) template.FuncMap {

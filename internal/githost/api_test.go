@@ -184,3 +184,53 @@ func TestGiteaSubpath(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestGiteaEmptyPullList(t *testing.T) {
+	for _, tt := range []struct {
+		name, kind          string
+		status              int
+		metadata            string
+		wantLookup, wantErr bool
+	}{
+		{"empty", "gitea", 404, `{"empty":true}`, true, false},
+		{"not empty", "gitea", 404, `{"empty":false}`, true, true},
+		{"unverified", "gitea", 404, `{}`, true, true},
+		{"forbidden", "gitea", 403, `{"empty":true}`, false, true},
+		{"github", "github", 404, `{"empty":true}`, false, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var lookedUp, initialized bool
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/git/api/v1/repos/o/r/pulls":
+					if !initialized {
+						http.Error(w, "not found", tt.status)
+						return
+					}
+					if r.URL.Query().Get("page") == "1" {
+						_, _ = w.Write([]byte(`[{"number":7,"head":{"sha":"abc"}}]`))
+						return
+					}
+					_, _ = w.Write([]byte("[]"))
+				case "/git/api/v1/repos/o/r":
+					lookedUp = true
+					_, _ = w.Write([]byte(tt.metadata))
+				default:
+					t.Errorf("unexpected path %s", r.URL.Path)
+					http.NotFound(w, r)
+				}
+			}))
+			defer srv.Close()
+			c := githost.New(tt.kind, srv.URL+"/git/api/v1", srv.URL+"/git")
+			prs, err := c.ListOpenPullRequests(t.Context(), "", "o", "r")
+			if (err != nil) != tt.wantErr || lookedUp != tt.wantLookup || len(prs) != 0 {
+				t.Fatalf("lookup=%t err=%v prs=%v", lookedUp, err, prs)
+			}
+			initialized = true
+			prs, err = c.ListOpenPullRequests(t.Context(), "", "o", "r")
+			if err != nil || len(prs) != 1 || prs[0].Number != 7 {
+				t.Fatalf("first PR not detected: %v %v", prs, err)
+			}
+		})
+	}
+}

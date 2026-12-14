@@ -117,7 +117,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /settings", s.auth(s.settingsForm))
 	mux.HandleFunc("POST /settings", s.auth(s.settingsSave))
 	mux.HandleFunc("GET /about", s.auth(s.about))
-	return mux
+	mux.HandleFunc("POST /repos/{id}/feishu", s.auth(s.saveFeishu))
+	mux.HandleFunc("GET /feishu", s.auth(s.feishuPage))
+	mux.HandleFunc("GET /feishu/options", s.auth(s.feishuOptions))
+	mux.HandleFunc("POST /feishu/app", s.auth(s.feishuApp))
+	mux.HandleFunc("POST /feishu/route", s.auth(s.feishuRoute))
+	return http.NewCrossOriginProtection().Handler(mux)
 }
 
 func (s *Server) auth(next http.HandlerFunc) http.HandlerFunc {
@@ -147,12 +152,12 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 	}
 	render(w, "dashboard", struct {
 		page
-		RepoCount        int
-		HostCount        int
-		Runs             []store.ReviewRun
-		FailedRuns       []store.ReviewRun
-		Failed24h        int
-		ShowSetupNotice  bool
+		RepoCount       int
+		HostCount       int
+		Runs            []store.ReviewRun
+		FailedRuns      []store.ReviewRun
+		Failed24h       int
+		ShowSetupNotice bool
 	}{page: p, RepoCount: len(repos), HostCount: len(hosts), Runs: runs, FailedRuns: failedRuns,
 		Failed24h: p.FailedRuns24h, ShowSetupNotice: len(repos) == 0 || len(hosts) == 0})
 }
@@ -233,13 +238,13 @@ func (s *Server) renderHostForm(w http.ResponseWriter, r *http.Request, h store.
 	}
 	render(w, "host_form", struct {
 		page
-		Host             store.GitHost
-		FormTitle        string
-		Action           string
-		ErrMsg           string
-		HostPATRequired  bool
-		ShowClearPAT     bool
-		Breadcrumbs      []breadcrumbItem
+		Host            store.GitHost
+		FormTitle       string
+		Action          string
+		ErrMsg          string
+		HostPATRequired bool
+		ShowClearPAT    bool
+		Breadcrumbs     []breadcrumbItem
 	}{page: p, Host: h, FormTitle: p.Title, Action: action, ErrMsg: errMsg, HostPATRequired: patHintKey == "form.pat_required", ShowClearPAT: showClear, Breadcrumbs: crumbs})
 }
 
@@ -381,7 +386,9 @@ func (s *Server) renderRepoFormEx(w http.ResponseWriter, r *http.Request, repo s
 			{Label: p.L.T("page.new_repo"), Href: ""},
 		}
 	}
+	hook, _ := s.store.Feishu(r.Context(), repo.ID)
 	render(w, "repo_form", struct {
+		FeishuEnabled, HasRoute bool
 		page
 		Repo              store.RepoView
 		Hosts             []store.GitHost
@@ -404,12 +411,13 @@ func (s *Server) renderRepoFormEx(w http.ResponseWriter, r *http.Request, repo s
 	}{
 		page: p, Repo: repo, Hosts: hosts,
 		LLMRotation: buildLLMRotationWidget(p.L, "llm_pairs", false, llmOpts, repo.EffectiveLLMRotation()),
-		FormTitle: p.Title, Action: action, ErrMsg: errMsg, RepoURL: repoURL, PollInterval: poll, ShowClearPAT: showClear,
-		IsEdit: repo.ID > 0,
+		FormTitle:   p.Title, Action: action, ErrMsg: errMsg, RepoURL: repoURL, PollInterval: poll, ShowClearPAT: showClear,
+		IsEdit:         repo.ID > 0,
 		ShowDeleteZone: repo.ID > 0, RepoConfirmName: store.RepoDisplayName(repo.Owner, repo.Name),
 		DeleteBlocked: deleteBlocked, DeleteBlockReason: deleteBlockReason,
 		DeleteDialogErr: deleteDialogErr, OpenDeleteDialog: open,
 		MissingAutoToken: missingToken,
+		FeishuEnabled:    hook.URL != "", HasRoute: hook.Route != nil,
 		Breadcrumbs: crumbs,
 	})
 }
@@ -426,8 +434,8 @@ func (s *Server) repoRuns(w http.ResponseWriter, r *http.Request) {
 	repoLabel := store.RepoDisplayName(rv.Owner, rv.Name)
 	render(w, "repo_runs", struct {
 		page
-		Repo         store.RepoView
-		Runs         []store.ReviewRun
+		Repo        store.RepoView
+		Runs        []store.ReviewRun
 		Breadcrumbs []breadcrumbItem
 	}{page: p, Repo: rv, Runs: runs, Breadcrumbs: []breadcrumbItem{
 		{Label: p.L.T("page.repos"), Href: "/repos"},

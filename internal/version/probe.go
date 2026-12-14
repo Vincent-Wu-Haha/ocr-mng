@@ -98,6 +98,9 @@ func parseOCRVersionOutput(out string) (version, commit string) {
 			break
 		}
 		lower := strings.ToLower(line)
+		if fields := strings.Fields(line); version == "" && len(fields) >= 3 && fields[0] == "open-code-review" && strings.HasPrefix(fields[1], "v") && strings.HasPrefix(fields[2], "(") {
+			return fields[1], ShortCommit(strings.Trim(fields[2], "()"))
+		}
 		if version == "" && strings.HasPrefix(lower, "version:") {
 			version = strings.TrimSpace(line[strings.IndexByte(line, ':')+1:])
 			continue

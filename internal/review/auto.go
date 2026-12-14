@@ -25,8 +25,7 @@ func filterNew(comments []ocr.Comment, previous []string) ([]ocr.Comment, []stri
 		if anchor == "" {
 			anchor = fmt.Sprint(c.StartLine, "-", c.EndLine)
 		}
-		loc := fmt.Sprintf("%s:%d-%d", anchor, c.StartLine, c.EndLine)
-		key := fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join([]string{c.FilePath, loc, c.Category, norm}, "\x00"))))
+		key := fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join([]string{c.FilePath, anchor, c.Category, norm}, "\x00"))))
 		if !seen[key] {
 			fresh = append(fresh, c)
 			previous = append(previous, key)
@@ -37,6 +36,12 @@ func filterNew(comments []ocr.Comment, previous []string) ([]ocr.Comment, []stri
 }
 
 func autoReviewKindLabel(lang string, incremental bool) string {
+	if lang == "Chinese" {
+		if incremental {
+			return "增量审查"
+		}
+		return "完整审查"
+	}
 	if lang == "Japanese" {
 		if incremental {
 			return "差分レビュー"
@@ -58,6 +63,9 @@ func formatRangeEndpoint(ref string) string {
 }
 
 func autoNoNewIssuesMessage(lang string) string {
+	if lang == "Chinese" {
+		return "本次审查范围内未发现新问题。"
+	}
 	if lang == "Japanese" {
 		return "今回のレビュー範囲では新しい指摘はありません。"
 	}
@@ -83,7 +91,7 @@ func (e *Engine) publishAuto(ctx context.Context, client *githost.Client, pat st
 	incremental := from == state.Head && state.Head != ""
 	fresh, keys := filterNew(result.Comments, state.Published)
 	result.Comments = fresh
-	shouldPost := original == 0 || len(fresh) > 0 || (original > 0 && len(fresh) == 0)
+	shouldPost := original == 0 || len(fresh) > 0
 	if shouldPost {
 		if len(fresh) == 0 && result.Summary.FilesReviewed != nil && *result.Summary.FilesReviewed > 0 {
 			result.Message = autoNoNewIssuesMessage(lang)

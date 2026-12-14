@@ -58,9 +58,20 @@ func (c *Client) CloneURL(owner, repo string) string {
 }
 
 const (
-	openPRPageSize  = 100
-	maxOpenPRPages  = 50
+	openPRPageSize = 100
+	maxOpenPRPages = 50
 )
+
+// Gitea can return 404 for the pulls endpoint until the first commit.
+// Confirm the repository is empty instead of hiding access or routing errors.
+func (c *Client) emptyRepo(ctx context.Context, pat, owner, repo string) bool {
+	endpoint := fmt.Sprintf("%s/repos/%s/%s", c.apiBase, url.PathEscape(owner), url.PathEscape(repo))
+	body, err := c.do(ctx, pat, http.MethodGet, endpoint, nil)
+	var info struct {
+		Empty bool `json:"empty"`
+	}
+	return err == nil && json.Unmarshal(body, &info) == nil && info.Empty
+}
 
 func (c *Client) ListOpenPullRequests(ctx context.Context, pat, owner, repo string) ([]PullRequest, error) {
 	var all []PullRequest
@@ -68,15 +79,19 @@ func (c *Client) ListOpenPullRequests(ctx context.Context, pat, owner, repo stri
 	for page := 1; ; page++ {
 		batch, err := c.listOpenPage(ctx, pat, owner, repo, page)
 		if err != nil {
+			if status, ok := err.(*httpError); ok && status.code == http.StatusNotFound && c.kind == "gitea" && page == 1 && c.emptyRepo(ctx, pat, owner, repo) {
+				return nil, nil
+			}
 			return nil, err
 		}
+		before := len(all)
 		for _, pr := range batch {
 			if !seen[pr.Number] {
 				all = append(all, pr)
 				seen[pr.Number] = true
 			}
 		}
-		if len(batch) < openPRPageSize {
+		if len(batch) == 0 || len(all) == before {
 			return all, nil
 		}
 		if page >= maxOpenPRPages {
@@ -257,6 +272,11 @@ func (c *Client) CreateIssueComment(ctx context.Context, pat, owner, repo string
 	return out.HTMLURL, nil
 }
 
+type httpError struct {
+	code int
+	error
+}
+
 func (c *Client) do(ctx context.Context, pat, method, url string, payload any) ([]byte, error) {
 	var body io.Reader
 	if payload != nil {
@@ -284,7 +304,7 @@ func (c *Client) do(ctx context.Context, pat, method, url string, payload any) (
 	defer func() { _ = resp.Body.Close() }()
 	respBody, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("git host API %s %s: %s", method, url, strings.TrimSpace(string(respBody)))
+		return nil, &httpError{resp.StatusCode, fmt.Errorf("git host API %s %s: %s", method, url, strings.TrimSpace(string(respBody)))}
 	}
 	return respBody, nil
 }

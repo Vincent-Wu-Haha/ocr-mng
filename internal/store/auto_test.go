@@ -73,4 +73,23 @@ func TestAutoQueuePersistence(t *testing.T) {
 		t.Fatal(err)
 	}
 	queue("ccc", false)
+	hook := FeishuHook{URL: "https://open.feishu.cn/open-apis/bot/v2/hook/example", Secret: "test-secret"}
+	if err = db.SaveFeishu(ctx, id, hook); err != nil {
+		t.Fatal(err)
+	}
+	var raw string
+	if err = db.db.QueryRow("SELECT encrypted FROM feishu_hooks").Scan(&raw); err != nil || strings.Contains(raw, hook.Secret) || strings.Contains(raw, hook.URL) {
+		t.Fatal("hook storage")
+	}
+	got, err := db.Feishu(ctx, id)
+	if err != nil || got != hook {
+		t.Fatal("hook round trip")
+	}
+	if err = db.SaveFeishu(ctx, id, FeishuHook{}); err != nil {
+		t.Fatal(err)
+	}
+	got, err = db.Feishu(ctx, id)
+	if err != nil || got.URL != "" {
+		t.Fatal("hook removal")
+	}
 }

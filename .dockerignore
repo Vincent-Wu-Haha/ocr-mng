@@ -1,0 +1,9 @@
+.git
+.env
+.env.*
+data
+bin
+*.db
+*.db-*
+coverage.out
+.worktree

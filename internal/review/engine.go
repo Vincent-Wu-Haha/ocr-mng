@@ -309,6 +309,9 @@ func (e *Engine) runReview(run store.ReviewRun) {
 			})
 			e.log.Error("review panic", "run_id", run.ID, "repo_id", run.RepoID, "pr_number", run.PRNumber, "panic", r)
 		}
+		if err := e.notify(run.ID); err != nil {
+			e.log.Warn("review notification failed", "run_id", run.ID, "error", err)
+		}
 		e.releaseGlobal()
 		e.tryDispatch(context.Background())
 	}()

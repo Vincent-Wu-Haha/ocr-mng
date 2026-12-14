@@ -1,88 +1,63 @@
-# Review Manager (`ocr-mng`)
+# Review Manager · Gitea 自动审查与飞书通知
 
-**日本語** | [English](README.en.md)
+[English](docs/automatic-reviews.md) · [日本語](README.ja.md) · [上游项目](https://github.com/JO3QMA/ocr-mng) · [MIT 许可证](LICENSE)
 
-GitHub / Gitea 上の Pull Request を [Open Code Review](https://github.com/alibaba/open-code-review) (OCR) CLI で自動レビューし、結果を PR コメントとして投稿する管理 WebUI です。
+这个分支基于 JO3QMA 的 **ocr-mng**。管理服务用 Go 和 SQLite 管理仓库、模型与审查任务，调用阿里巴巴的 [Open Code Review](https://github.com/alibaba/open-code-review) 分析代码。适合在一台 Linux 服务器上管理私有 Gitea 仓库。
 
-単一の Go プロセス（`rm`）が WebUI・PR ポーリング・Review Run スケジューリングを担い、OCR だけを subprocess として起動します。
+## 自动审查如何工作
 
-## Features
+在 **Repos → Edit** 中将 **Trigger Label** 设为 `@auto` 并开启 **Enabled**。这是管理器的特殊配置值，无需在 Gitea 创建标签。
 
-- Registered Git Host（GitHub / Gitea）と Registered Repo の管理（登録削除で ocr-mng からの登録のみ解除）
-- Trigger Label 付与（off→on）または WebUI からの手動起動で Review Run
-- LLM Provider / Model 台帳と LLM Rotation（round-robin）
-- Review Comment Mode（インライン / Markdown コメント）と Zero-Finding Approval
-- SQLite + volume による永続化（Docker Compose 1 サービス想定）
+| 事件 | 服务行为 |
+| --- | --- |
+| 首次发现打开的 PR | 从目标分支的共同祖先开始审查。首次启用会覆盖已有的开放 PR，包括草稿。 |
+| 新提交 | 从上一次成功审查的提交开始处理增量。多次推送可能合并为一次审查。 |
+| 变基或强推 | 上次提交不再是当前版本的祖先时，重新审查完整 PR。 |
+| 审查期间发生推送 | 放弃旧版本的评论，在下一次轮询处理新版本。 |
+| 重启或同一版本反复轮询 | SQLite 记录已尝试的版本，避免反复收费和评论。失败后可在管理界面手动重试。 |
+| 审查结束 | 在 PR 下发一条汇总评论，不自动批准或合并。按文件、代码片段或行号、问题类别和规范化文本过滤已发布的相同问题。可选发飞书通知。 |
 
-用語・ドメインの正本は [`CONTEXT.md`](CONTEXT.md) を参照してください。
+保留原有的标签模式和手动审查。填普通标签名即可使用标签模式。自动模式对重复问题做精确匹配，改写后的建议仍可能重复。模型输出需人工确认。
 
-## Requirements
+## 快速启动
 
-- **Go** 1.25+（ローカルビルド時）
-- **Git** >= 2.41（OCR および Repo Mirror / Worktree 用）
-- **OCR CLI** >= v1.8.7（`--provider` / `--model` 選択用）
-- Docker / Compose（配布イメージ利用時）
+当前 Dockerfile 面向 Linux amd64，锁定并校验 OCR v1.14.12。请从本分支构建，原版镜像不包含这些功能。
 
-詳細は [`docs/runtime-requirements.md`](docs/runtime-requirements.md) を参照してください。
-
-## Quick start (Docker Compose)
-
-```bash
-cp .env.example .env
-# RM_ADMIN_USER / RM_ADMIN_PASSWORD / RM_ENCRYPTION_KEY を編集
-# RM_ENCRYPTION_KEY は 32 バイト以上
-
-docker compose up -d
+```sh
+git clone --branch main https://github.com/Vincent-Wu-Haha/ocr-mng.git
+cd ocr-mng
+umask 077
+cp -n .env.example .env
+# 将 .env 中示例密码和加密密钥换成两份独立的随机值。下面的命令可分别运行两次。
+openssl rand -hex 32
+docker compose up -d --build
 ```
 
-既定では `http://localhost:8088` で WebUI が開きます（コンテナ内は `:8080`）。
+浏览器打开 [本机管理页](http://127.0.0.1:8088/)。远程访问建议使用 SSH 隧道或带 TLS 的反向代理。默认数据卷挂载到容器内的 `/data`。妥善保管 `RM_ENCRYPTION_KEY`，已有数据需要原密钥才能解密。
 
-イメージ: [`ghcr.io/jo3qma/ocr-mng`](https://github.com/jo3qma/ocr-mng/pkgs/container/ocr-mng)
+1. 在 **Git Hosts** 添加 Gitea。如果部署在子路径，Web 地址可填 `https://git.example.org/git`，API 地址填 `https://git.example.org/git/api/v1`。建议使用仅能访问目标仓库的机器人账号。
+2. 在 **LLM** 中添加支持工具调用的模型服务。自定义接入选 `custom`，给 Provider ID 起一个短名，填写服务商要求的 API 地址、协议和 API Key。测试后保存，在模型列表启用所需模型，再到 **Settings** 选择默认组合。
+3. 添加仓库，填入 Repo PAT。该身份需能读取 PR、克隆仓库并发布 PR 总结评论。建议先用测试仓库验证。自动模式会把代码变更和相关上下文发给你选择的模型服务。
+4. 可选接入飞书。打开 **飞书通知**，按仓库选择接收群、触发条件和提醒对象。
 
-## Configuration
+## 飞书话题通知
 
-| 環境変数 | 必須 | 説明 |
-|---|---|---|
-| `RM_ADMIN_USER` | Yes | Administrator のユーザー名 |
-| `RM_ADMIN_PASSWORD` | Yes | Administrator のパスワード |
-| `RM_ENCRYPTION_KEY` | Yes | Host/Repo PAT・LLM API キー暗号化用（32 バイト以上） |
-| `RM_LISTEN_ADDR` | No | 待受アドレス（既定 `:8080`） |
-| `RM_DATA_DIR` | No | SQLite・ミラー等のデータディレクトリ（既定 `/data`） |
-| `RM_OCR_BINARY` | No | OCR 実行ファイル名（既定 `ocr`） |
-| `RM_TIMEZONE` | No | WebUI の日時表示タイムゾーン（IANA 名。既定 `Asia/Tokyo`） |
+1. 在[飞书开放平台](https://open.feishu.cn/app)创建企业自建应用，开启机器人能力。为应用申请[发消息](https://open.feishu.cn/document/server-docs/im-v1/message/create)、[读取机器人所在群列表](https://open.feishu.cn/document/server-docs/group/chat/list)和[读取群成员](https://open.feishu.cn/document/server-docs/group/chat-member/get)的权限。发布应用，将机器人加入目标群。
+2. 在 **飞书通知** 保存 App ID 和 App Secret。服务仅验证凭据，所有仓库共用一个应用。更换 App ID 后要为原仓库重新选群并保存。
+3. 在「仓库通知规则」中，每个已登记的仓库独占一行。为每行选择一个目标群和一位可选的群成员。切换群时会清空该行的成员。机器人加入新群后，点「刷新群和成员」即可更新列表。如果无法读取列表，可手动填写群 ID（`oc_`）和该应用下的成员 Open ID（`ou_`）。按需勾选审查完成、审查失败。
+4. 在对应行展开「触发条件、话题和消息预览」编辑群消息和话题回复。可使用 `{repo}`、`{pr}`、`{link}`、`{status}`、`{count}`。未取得问题数时显示 “—”。预览使用示例数据。逐行勾选启用并保存后，规则对后续审查生效。保存一行会保留其他行未保存的编辑，离开页面前请逐行保存。
 
-`.env.example` も参照してください。
+每次匹配的审查都发送一条新的群消息。开启话题时，机器人使用返回的消息 ID [在话题内回复](https://open.feishu.cn/document/server-docs/im-v1/message/reply)，仅在回复中 @ 选定成员。关闭话题时只发群消息，在群消息中 @。机器人不会改变群的消息模式。系统不附带代码、评论或错误详情。发送失败会记录日志，不改变审查结果。
 
-## Development
+只需要普通群消息时，也可在仓库编辑页单独填写[群自定义机器人](https://open.feishu.cn/document/client-docs/bot-v3/add-custom-bot)的 Webhook 和可选签名密钥。两种方式互斥，切换前需确认替换配置。
 
-```bash
-make build   # bin/rm
-make lint
-make test
-make docker  # ocr-mng:local
+## 验证和限制
+
+```sh
+go test ./...
+go vet ./...
 ```
 
-ローカル実行例:
+建议使用 Go 1.26+ 和 Git 2.41+。仅对受信任的仓库启用审查，隔离运行环境和敏感数据。服务单实例运行，通过轮询发现新版本，未提供队列多实例协调。仓库镜像、任务输出、数据库和日志都需要独立的存储与备份策略。飞书通知采用尽力发送，未配置重试队列。
 
-```bash
-export RM_ADMIN_USER=admin
-export RM_ADMIN_PASSWORD=change-me
-export RM_ENCRYPTION_KEY=01234567890123456789012345678901
-export RM_DATA_DIR=./data
-export RM_LISTEN_ADDR=:8080
-# PATH に ocr（>= v1.8.7）と git（>= 2.41）があること
-./bin/rm
-```
-
-## Docs
-
-- [`CONTEXT.md`](CONTEXT.md) — ドメイン言語
-- [`docs/adr/`](docs/adr/) — 設計判断
-- [`docs/ocr-review-output.md`](docs/ocr-review-output.md) — OCR JSON 出力
-- [Open Code Review 公式ドキュメント](https://open-codereview.ai/docs)
-
-## License
-
-本リポジトリ（Review Manager）は [MIT License](LICENSE) です。
-
-依存する [Open Code Review](https://github.com/alibaba/open-code-review) 本体は **Apache-2.0** です。OCR の利用・再配布にあたっては OCR 側のライセンス条件に従ってください。
+管理器沿用上游 MIT 许可证。OCR CLI 是独立的 Apache-2.0 项目。原版管理功能见 [English guide](README.en.md)。

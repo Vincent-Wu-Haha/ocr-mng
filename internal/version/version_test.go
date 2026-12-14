@@ -25,6 +25,9 @@ func TestReviewManager(t *testing.T) {
 }
 
 func TestParseOCRVersionOutput(t *testing.T) {
+	if v, c := parseOCRVersionOutput("open-code-review v1.14.12 (d924178) linux/amd64"); v != "v1.14.12" || c != "d924178" {
+		t.Fatal(v, c)
+	}
 	ver, commit := parseOCRVersionOutput("version: 1.0.9\ncommit: abc1234567\n")
 	if ver != "1.0.9" || commit != "abc1234" {
 		t.Fatalf("got %q %q", ver, commit)
