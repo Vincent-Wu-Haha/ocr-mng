@@ -86,7 +86,7 @@ func TestNotifyPerRepository(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := e.notify(run); err != nil {
+			if err := e.notify(run, nil); err != nil {
 				t.Fatal(err)
 			}
 			want := 0

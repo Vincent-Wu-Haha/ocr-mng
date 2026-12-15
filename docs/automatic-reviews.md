@@ -12,6 +12,14 @@ Build from the `main` branch on Linux amd64. Copy `.env.example` to `.env`, repl
 
 The service stores the last attempted head separately from the successful diff base. Failed revisions require a manual retry or another push. Polling coalesces rapid changes. A non-descendant head falls back to a full review. The manager rechecks the current head before commenting, suppresses exact repeat findings and never approves in automatic mode. Notification delivery is best effort. Run one manager per SQLite database.
 
+## Review size limit
+
+In **Settings → Max Changed Lines per Review**, set the global limit for automatic, label, manual and backfill reviews. The default is 5,000 lines, including on upgrade. Set it to 0 to disable the limit. Saving applies to subsequent reviews, including queued work that has not started.
+
+The manager counts Git additions plus deletions before selecting a model. Replacing one line counts as two. Binary files have no line count. The range starts at the merge base for full reviews or the last successful head for eligible incremental reviews. If the total exceeds the limit, the run is **Skipped**. A total equal to the limit is allowed.
+
+An enabled Feishu destination receives one message with the total, additions, deletions and limit, without a thread reply. The manager posts no PR comment or approval and keeps the previous successful diff base. Polling will not repeat the same automatic attempt. To revisit a skipped revision, raise the limit and request a manual review.
+
 ## Timeouts and rate limits
 
 The Docker image builds OCR v1.14.12 from a pinned commit. For standalone Linux deployments, run `GOOS=linux GOARCH=amd64 scripts/build-ocr-no-retry.sh bin/ocr` and point the manager or its wrapper at that binary. The stock CLI has its own SDK retries. Rebuild and run `python3 scripts/test-ocr-no-retry.py bin/ocr` on the target platform when upgrading. This test reviews a tiny temporary repository against a loopback endpoint with dummy credentials.

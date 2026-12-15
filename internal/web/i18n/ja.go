@@ -305,6 +305,8 @@ var ja = map[string]string{
 	"settings.review_chinese":       "Chinese",
 	"settings.poll_interval":        "デフォルトポーリング間隔（秒）",
 	"settings.min_poll_interval":    "最小ポーリング間隔（秒）",
+	"settings.max_changed_lines":      "レビューごとの変更行数の上限",
+	"settings.max_changed_lines_hint": "レビュー対象の追加行と削除行の合計が上限を超えると、レビューをスキップし、設定済みの飛書に1件通知します。0で無制限になります。",
 	"settings.max_concurrent":       "最大同時レビュー数",
 	"settings.retention":            "レビュー実行の保持日数",
 	"settings.default_llm_pair":     "デフォルト LLM 組",

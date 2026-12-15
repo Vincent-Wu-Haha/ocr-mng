@@ -569,6 +569,15 @@ func (s *Server) settingsSave(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), 400)
 		return
 	}
+	// A settings page loaded before the upgrade may omit this field.
+	if !r.PostForm.Has("max_changed_lines") {
+		prev, err := s.store.GetGlobalSettings(r.Context())
+		if err != nil {
+			http.Error(w, err.Error(), 500)
+			return
+		}
+		gs.MaxChangedLines = prev.MaxChangedLines
+	}
 	if err := s.store.SaveGlobalSettings(r.Context(), gs); err != nil {
 		http.Error(w, err.Error(), 500)
 		return
@@ -700,6 +709,13 @@ func parseSettingsForm(r *http.Request) (store.GlobalSettings, error) {
 	if err != nil {
 		return store.GlobalSettings{}, err
 	}
+	maxLines := store.DefaultMaxChangedLines
+	if r.PostForm.Has("max_changed_lines") {
+		maxLines, err = strconv.Atoi(strings.TrimSpace(r.PostForm.Get("max_changed_lines")))
+		if err != nil || maxLines < 0 {
+			return store.GlobalSettings{}, fmt.Errorf("invalid max_changed_lines")
+		}
+	}
 	retention, err := parseInt("review_run_retention_days")
 	if err != nil {
 		return store.GlobalSettings{}, err
@@ -718,6 +734,7 @@ func parseSettingsForm(r *http.Request) (store.GlobalSettings, error) {
 		PollIntervalSeconds:    poll,
 		MinPollIntervalSeconds: minPoll,
 		MaxConcurrentReviews:   maxConc,
+		MaxChangedLines:        maxLines,
 		ReviewRunRetentionDays: retention,
 		UILanguage:             store.NormalizeUILanguage(strings.TrimSpace(r.FormValue("ui_language"))),
 		ReviewLanguage:         store.NormalizeReviewLanguage(strings.TrimSpace(r.FormValue("review_language"))),

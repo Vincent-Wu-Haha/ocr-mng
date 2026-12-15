@@ -114,7 +114,10 @@ func (r ReviewRun) LLMDisplay() string {
 	return r.LLMProviderName + r.LLMModelName
 }
 
+const DefaultMaxChangedLines = 5000
+
 type GlobalSettings struct {
+	MaxChangedLines        int       `json:"max_changed_lines"`
 	PollIntervalSeconds    int       `json:"poll_interval_seconds"`
 	MinPollIntervalSeconds int       `json:"min_poll_interval_seconds"`
 	MaxConcurrentReviews   int       `json:"max_concurrent_reviews"`
@@ -186,6 +189,7 @@ func (s *Store) ensureDefaults(ctx context.Context) error {
 		return s.migrate(ctx)
 	}
 	gs := GlobalSettings{
+		MaxChangedLines:        DefaultMaxChangedLines,
 		PollIntervalSeconds:    300,
 		MinPollIntervalSeconds: 120,
 		MaxConcurrentReviews:   2,
@@ -242,7 +246,8 @@ func getGlobalSettingsDB(ctx context.Context, exec interface {
 	if err != nil {
 		return GlobalSettings{}, err
 	}
-	var gs GlobalSettings
+	// Older settings lack this key. An explicit zero disables the limit.
+	gs := GlobalSettings{MaxChangedLines: DefaultMaxChangedLines}
 	if err := json.Unmarshal([]byte(raw), &gs); err != nil {
 		return GlobalSettings{}, err
 	}
@@ -250,6 +255,9 @@ func getGlobalSettingsDB(ctx context.Context, exec interface {
 }
 
 func (s *Store) SaveGlobalSettings(ctx context.Context, gs GlobalSettings) error {
+	if gs.MaxChangedLines < 0 {
+		return fmt.Errorf("invalid max_changed_lines")
+	}
 	nextRot := gs.EffectiveLLMRotation()
 	if len(nextRot) == 0 {
 		return fmt.Errorf("global llm rotation set cannot be empty")

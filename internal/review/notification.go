@@ -43,6 +43,11 @@ func expandMessage(run store.ReviewRun, host store.GitHost) *strings.Replacer {
 		resultText = fmt.Sprintf("审查失败，%s（运行 #%d）。", reason, run.ID)
 	}
 	state, count, summary := "审查失败", "—", ""
+	if run.Status == store.RunSkipped {
+		state = "已跳过审查"
+		reason = run.ErrorMessage
+		resultText = fmt.Sprintf("%s（运行 #%d）", reason, run.ID)
+	}
 	if run.Status == "success" {
 		state = "审查完成"
 		resultText = "审查完成，但结果不完整，请人工核对。"
@@ -70,14 +75,17 @@ func notificationText(run store.ReviewRun, host store.GitHost) string {
 	return expandMessage(run, host).Replace("Open Code Review · {repo} #{pr}\n{result}\n{link}")
 }
 
-func (e *Engine) notify(runID int64) error {
+func (e *Engine) notify(runID int64, sizeSkip *sizeLimitExceeded) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
 	run, err := e.store.GetReviewRun(ctx, runID)
 	if err != nil {
 		return err
 	}
-	if run.Status != "success" && run.Status != "failed" {
+	if run.Status == store.RunSkipped && sizeSkip != nil {
+		// Only the locally counted, numeric size notice may leave a skipped run.
+		run.ErrorMessage = sizeSkip.Error()
+	} else if run.Status != "success" && run.Status != "failed" {
 		return nil
 	}
 	hook, err := e.store.Feishu(ctx, run.RepoID)
@@ -111,7 +119,10 @@ func (e *Engine) notify(runID int64) error {
 		}
 		vars := expandMessage(run, host)
 		message := r.Message
-		if run.Status == "failed" && !strings.Contains(message, "{result}") && !strings.Contains(message, "{reason}") {
+		if run.Status == store.RunSkipped {
+			r.Thread = false
+		}
+		if (run.Status == "failed" || run.Status == store.RunSkipped) && !strings.Contains(message, "{result}") && !strings.Contains(message, "{reason}") {
 			message += "\n{reason}（运行 #{run}）"
 		}
 		return app.Deliver(ctx, *r, vars.Replace(message), vars.Replace(r.Reply), fmt.Sprintf("%d-%d-%s", run.RepoID, run.ID, run.HeadSHA), email)

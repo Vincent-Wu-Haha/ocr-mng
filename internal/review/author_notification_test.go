@@ -113,7 +113,7 @@ func TestAuthorNotification(t *testing.T) {
 				}
 				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(raw))}, nil
 			})
-			err = (&Engine{store: st}).notify(id)
+			err = (&Engine{store: st}).notify(id, nil)
 			if tc.mention && (sent != 2 || err != nil) || !tc.mention && (sent != 1 || err == nil) {
 				t.Fatalf("sent=%d err=%v", sent, err)
 			}
