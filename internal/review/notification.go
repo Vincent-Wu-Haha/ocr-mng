@@ -15,7 +15,7 @@ import (
 	"github.com/jo3qma/ocr-mng/internal/store"
 )
 
-func expandMessage(run store.ReviewRun, host store.GitHost) *strings.Replacer {
+func expandMessage(run store.ReviewRun, host store.GitHost, published *ocr.Result) *strings.Replacer {
 	route := "pulls"
 	if host.Kind == "github" {
 		route = "pull"
@@ -51,14 +51,20 @@ func expandMessage(run store.ReviewRun, host store.GitHost) *strings.Replacer {
 	if run.Status == "success" {
 		state = "审查完成"
 		resultText = "审查完成，但结果不完整，请人工核对。"
-		var result ocr.Result
-		if data, err := os.ReadFile(run.OCROutputPath); err == nil && json.Unmarshal(data, &result) == nil {
+		result := published
+		if result == nil {
+			var raw ocr.Result
+			if data, err := os.ReadFile(run.OCROutputPath); err == nil && json.Unmarshal(data, &raw) == nil {
+				result = &raw
+			}
+		}
+		if result != nil {
 			count = fmt.Sprint(len(result.Comments))
 			summary = fmt.Sprintf("，发现 %d 个问题", len(result.Comments))
 			switch {
 			case len(result.Comments) > 0:
 				resultText = fmt.Sprintf("AI 审查提示 %d 个问题，请核实。", len(result.Comments))
-			case result.Status == "complete" && IsCleanZeroFinding(result) &&
+			case result.Status == "complete" && IsCleanZeroFinding(*result) &&
 				result.Summary.FilesReviewed != nil && *result.Summary.FilesReviewed > 0 &&
 				result.Summary.Comments != nil && *result.Summary.Comments == 0 &&
 				(result.Summary.BudgetExceeded == nil || !*result.Summary.BudgetExceeded):
@@ -72,10 +78,10 @@ func expandMessage(run store.ReviewRun, host store.GitHost) *strings.Replacer {
 }
 
 func notificationText(run store.ReviewRun, host store.GitHost) string {
-	return expandMessage(run, host).Replace("Open Code Review · {repo} #{pr}\n{result}\n{link}")
+	return expandMessage(run, host, nil).Replace("Open Code Review · {repo} #{pr}\n{result}\n{link}")
 }
 
-func (e *Engine) notify(runID int64, sizeSkip *sizeLimitExceeded) error {
+func (e *Engine) notify(runID int64, sizeSkip *sizeLimitExceeded, published *ocr.Result) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
 	run, err := e.store.GetReviewRun(ctx, runID)
@@ -108,8 +114,18 @@ func (e *Engine) notify(runID int64, sizeSkip *sizeLimitExceeded) error {
 		if err != nil {
 			return err
 		}
+		var findings feishu.Findings
+		if run.Status == "success" && r.ArchitectureMemberID != "" {
+			if published == nil {
+				// Successful auto-review with only duplicate findings.
+				return nil
+			}
+			if count := serverArchitectureCount(published); count > 0 {
+				findings = feishu.Findings{Architecture: count, Ordinary: len(published.Comments) - count}
+			}
+		}
 		var email string
-		if r.ByAuthor {
+		if r.ByAuthor && (findings.Architecture == 0 || findings.Ordinary > 0) {
 			if pat, err := e.store.RepoPAT(ctx, repo.ID); err == nil {
 				lookup, cancel := context.WithTimeout(ctx, 5*time.Second)
 				client := githost.New(host.Kind, host.APIBaseURL, host.WebBaseURL)
@@ -117,7 +133,10 @@ func (e *Engine) notify(runID int64, sizeSkip *sizeLimitExceeded) error {
 				cancel()
 			}
 		}
-		vars := expandMessage(run, host)
+		if r.ArchitectureMemberID == "" {
+			published = nil
+		}
+		vars := expandMessage(run, host, published)
 		message := r.Message
 		if run.Status == store.RunSkipped {
 			r.Thread = false
@@ -125,7 +144,7 @@ func (e *Engine) notify(runID int64, sizeSkip *sizeLimitExceeded) error {
 		if (run.Status == "failed" || run.Status == store.RunSkipped) && !strings.Contains(message, "{result}") && !strings.Contains(message, "{reason}") {
 			message += "\n{reason}（运行 #{run}）"
 		}
-		return app.Deliver(ctx, *r, vars.Replace(message), vars.Replace(r.Reply), fmt.Sprintf("%d-%d-%s", run.RepoID, run.ID, run.HeadSHA), email)
+		return app.Deliver(ctx, *r, vars.Replace(message), vars.Replace(r.Reply), fmt.Sprintf("%d-%d-%s", run.RepoID, run.ID, run.HeadSHA), email, findings)
 	}
 	return feishu.Send(ctx, hook.URL, hook.Secret, notificationText(run, host))
 }

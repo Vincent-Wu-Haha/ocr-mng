@@ -338,6 +338,7 @@ func (s *sizeLimitExceeded) Error() string {
 
 func (e *Engine) runReview(run store.ReviewRun) {
 	var sizeSkip *sizeLimitExceeded
+	var published *ocr.Result
 	defer func() {
 		if r := recover(); r != nil {
 			ctx := context.Background()
@@ -353,7 +354,7 @@ func (e *Engine) runReview(run store.ReviewRun) {
 			})
 			e.log.Error("review panic", "run_id", run.ID, "repo_id", run.RepoID, "pr_number", run.PRNumber, "panic", r)
 		}
-		if err := e.notify(run.ID, sizeSkip); err != nil {
+		if err := e.notify(run.ID, sizeSkip, published); err != nil {
 			e.log.Warn("review notification failed", "run_id", run.ID, "error", err)
 		}
 		e.releaseGlobal()
@@ -391,7 +392,7 @@ func (e *Engine) runReview(run store.ReviewRun) {
 		return
 	}
 
-	err = e.executeReview(ctx, repo, client, pat, gs, pr, baseRef, &run)
+	published, err = e.executeReview(ctx, repo, client, pat, gs, pr, baseRef, &run)
 	if err != nil {
 		// A deleted branch or a failed post can race with a merge or a push.
 		// Only positive evidence from the host may suppress the original failure.
@@ -489,13 +490,13 @@ func (e *Engine) fetchPR(ctx context.Context, repoID int64, prNumber int) (store
 	return repo, client, pat, pr, baseRef, nil
 }
 
-func (e *Engine) executeReview(ctx context.Context, repo store.RepoView, client *githost.Client, pat string, gs store.GlobalSettings, pr githost.PullRequest, baseRef string, run *store.ReviewRun) error {
+func (e *Engine) executeReview(ctx context.Context, repo store.RepoView, client *githost.Client, pat string, gs store.GlobalSettings, pr githost.PullRequest, baseRef string, run *store.ReviewRun) (*ocr.Result, error) {
 	mirrorsRoot := filepath.Join(e.cfg.DataDir, "mirrors")
 	worktreesRoot := filepath.Join(e.cfg.DataDir, "worktrees")
 	cloneURL := client.CloneURL(repo.Owner, repo.Name)
 	ws, err := gitwork.Prepare(ctx, mirrorsRoot, worktreesRoot, cloneURL, pat, repo.ID, pr.HeadSHA, baseRef)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer gitwork.Cleanup(ws)
 
@@ -504,7 +505,7 @@ func (e *Engine) executeReview(ctx context.Context, repo store.RepoView, client 
 	if repo.TriggerLabel == store.AutoTrigger {
 		state, err = e.store.AutoState(ctx, repo.ID, pr.Number)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if run.TriggerKind != "manual" && run.TriggerKind != store.TriggerBackfill && state.Base == baseRef && gitwork.CanContinue(ctx, ws.WorktreeDir, state.Head, pr.HeadSHA) {
 			fromRef = state.Head
@@ -513,24 +514,24 @@ func (e *Engine) executeReview(ctx context.Context, repo store.RepoView, client 
 	if gs.MaxChangedLines > 0 {
 		changes, err := gitwork.ChangedLines(ctx, ws.WorktreeDir, fromRef, pr.HeadSHA)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if changes.Added+changes.Deleted > gs.MaxChangedLines {
 			if err := checkRevision(ctx, client, pat, repo, *run); err != nil {
-				return err
+				return nil, err
 			}
-			return &sizeLimitExceeded{LineChanges: changes, limit: gs.MaxChangedLines}
+			return nil, &sizeLimitExceeded{LineChanges: changes, limit: gs.MaxChangedLines}
 		}
 	}
 	reviewLang := EffectiveReviewLanguage(gs, repo.ReviewLanguage)
 	sel, err := ResolveLLMSelection(ctx, e.store, gs, repo, reviewLang)
 	if err != nil {
-		return fmt.Errorf("llm: %w", err)
+		return nil, fmt.Errorf("llm: %w", err)
 	}
 	run.LLMProviderName = sel.ProviderName
 	run.LLMModelName = sel.ModelName
 	if err := e.store.UpdateReviewRun(ctx, *run); err != nil {
-		return err
+		return nil, err
 	}
 
 	homeDir := OCRHomeDir(e.cfg.DataDir, run.ID)
@@ -545,7 +546,7 @@ func (e *Engine) executeReview(ctx context.Context, repo store.RepoView, client 
 		HomeDir:    homeDir,
 		ConfigJSON: sel.ConfigJSON,
 	}
-	bg := BuildReviewBackground(reviewLang, pr.Title, pr.Body, repo.OCRRequirement)
+	bg := BuildReviewBackground(reviewLang, pr.Title, pr.Body, e.reviewRequirement(ctx, repo))
 	bgFile := ""
 	if rel := strings.TrimSpace(repo.OCRBackgroundFile); rel != "" {
 		if p, ok := ResolveReviewBackgroundFile(ws.WorktreeDir, rel); ok {
@@ -557,7 +558,7 @@ func (e *Engine) executeReview(ctx context.Context, repo store.RepoView, client 
 	}
 	result, raw, ocrErr := ocrRunner.Review(ctx, ws.WorktreeDir, fromRef, pr.HeadSHA, sel.ProviderFlag, sel.ModelFlag, repo.OCRRule, bg, bgFile)
 	if ocrErr != nil && len(raw) == 0 {
-		return fmt.Errorf("ocr review: %w", ocrErr)
+		return nil, fmt.Errorf("ocr review: %w", ocrErr)
 	}
 	ocrDir := filepath.Join(e.cfg.DataDir, "ocr-output")
 	_ = os.MkdirAll(ocrDir, 0o755)
@@ -567,48 +568,48 @@ func (e *Engine) executeReview(ctx context.Context, repo store.RepoView, client 
 
 	if repo.TriggerLabel == store.AutoTrigger {
 		if ocrErr != nil {
-			return fmt.Errorf("ocr review: %w", ocrErr)
+			return nil, fmt.Errorf("ocr review: %w", ocrErr)
 		}
 		if result.Summary.BudgetExceeded != nil && *result.Summary.BudgetExceeded {
-			return errors.New("ocr review: budget exceeded")
+			return nil, errors.New("ocr review: budget exceeded")
 		}
 		if result.Failed() || result.HasReviewWarnings() || len(raw) == 0 {
-			return fmt.Errorf("incomplete automatic review (status=%q warnings=%d raw=%d): check run output before retrying",
+			return nil, fmt.Errorf("incomplete automatic review (status=%q warnings=%d raw=%d): check run output before retrying",
 				result.Status, len(result.Warnings.Actionable()), len(raw))
 		}
 		return e.publishAuto(ctx, client, pat, repo, run, state, fromRef, result, reviewLang)
 	}
 	if shouldPostOCRResult(result, ocrErr) {
 		if err := checkRevision(ctx, client, pat, repo, *run); err != nil {
-			return err
+			return nil, err
 		}
 		commentURL, postErr := e.postResult(ctx, client, pat, repo, pr, result, reviewLang)
 		if postErr != nil {
-			return fmt.Errorf("post review: %w", postErr)
+			return nil, fmt.Errorf("post review: %w", postErr)
 		}
 		run.CommentURL = commentURL
 	}
 
 	if result.HasReviewWarnings() {
 		if n := len(result.Warnings.Actionable()); n > 0 {
-			return fmt.Errorf("ocr review completed with %d warning(s)", n)
+			return nil, fmt.Errorf("ocr review completed with %d warning(s)", n)
 		}
-		return fmt.Errorf("ocr review completed with status %q", result.Status)
+		return nil, fmt.Errorf("ocr review completed with status %q", result.Status)
 	}
 
 	if ocrErr != nil {
-		return fmt.Errorf("ocr review: %w", ocrErr)
+		return nil, fmt.Errorf("ocr review: %w", ocrErr)
 	}
 	if result.Failed() {
-		return fmt.Errorf("ocr review completed with status %q", result.Status)
+		return nil, fmt.Errorf("ocr review completed with status %q", result.Status)
 	}
 
 	if repo.RemoveLabelAfterReview && (len(result.Comments) > 0 || IsCleanZeroFinding(result)) {
 		if err := client.RemoveLabel(ctx, pat, repo.Owner, repo.Name, pr.Number, repo.TriggerLabel); err != nil {
-			return fmt.Errorf("remove label: %w", err)
+			return nil, fmt.Errorf("remove label: %w", err)
 		}
 	}
-	return nil
+	return &result, nil
 }
 
 // shouldPostOCRResult reports whether OCR output should be posted to the Pull Request.

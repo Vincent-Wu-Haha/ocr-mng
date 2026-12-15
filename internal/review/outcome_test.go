@@ -64,7 +64,7 @@ func TestUnpublishedReview(t *testing.T) {
 			if err != nil || got.Status != tc.status || got.FinishedAt == nil || !strings.Contains(got.ErrorMessage, tc.reason) {
 				t.Fatalf("queued run: %+v, %v", got, err)
 			}
-			err = e.publishAuto(ctx, githost.New("gitea", srv.URL, srv.URL), "pat", store.RepoView{Repo: repo}, &run, store.AutoState{}, "main", ocr.Result{Status: "complete"}, "Chinese")
+			_, err = e.publishAuto(ctx, githost.New("gitea", srv.URL, srv.URL), "pat", store.RepoView{Repo: repo}, &run, store.AutoState{}, "main", ocr.Result{Status: "complete"}, "Chinese")
 			if err == nil || unpublishedStatus(err) != tc.status || !strings.Contains(err.Error(), tc.reason) {
 				t.Fatalf("after OCR: %v", err)
 			}

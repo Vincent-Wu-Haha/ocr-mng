@@ -90,6 +90,7 @@ func (s *Server) feishuPage(w http.ResponseWriter, r *http.Request) {
 				row.Route.Enabled = false
 				row.Route.ChatID = ""
 				row.Route.MemberID = ""
+				row.Route.ArchitectureMemberID = ""
 			}
 		}
 		if row.ID == selected {
@@ -192,7 +193,25 @@ func (s *Server) feishuRoute(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "请确认替换普通群机器人", http.StatusConflict)
 		return
 	}
-	route := feishu.Route{AppID: app.ID, ChatID: value("chat"), MemberID: value("member"), ByAuthor: on("by_author"), Enabled: on("enabled"), Thread: on("thread"), OnSuccess: on("success"), OnFailure: on("failure"), Message: value("message"), Reply: value("reply")}
+	route := feishu.Route{
+		AppID: app.ID, ChatID: value("chat"), MemberID: value("member"),
+		ArchitectureMemberID: value("architecture_member"),
+		ByAuthor:             on("by_author"), Enabled: on("enabled"), Thread: on("thread"),
+		OnSuccess: on("success"), OnFailure: on("failure"), Message: value("message"), Reply: value("reply"),
+	}
+	// Older pages omit the new field. Do not drop a configured recipient when
+	// saving unrelated options, or carry the ID across groups or applications.
+	var previous string
+	if saved := cfg.Route; saved != nil && saved.AppID == app.ID {
+		previous = saved.ArchitectureMemberID
+		if !r.PostForm.Has("architecture_member") && saved.ChatID == route.ChatID {
+			route.ArchitectureMemberID = previous
+		}
+	}
+	if r.PostForm.Has("previous_architecture_member") && value("previous_architecture_member") != previous {
+		http.Error(w, "架构负责人已变更，请刷新后重新配置", http.StatusConflict)
+		return
+	}
 	if route.ByAuthor {
 		route.MemberID = ""
 	}

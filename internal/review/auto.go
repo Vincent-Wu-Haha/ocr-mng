@@ -83,16 +83,17 @@ func checkRevision(ctx context.Context, client *githost.Client, pat string, repo
 	return nil
 }
 
-func (e *Engine) publishAuto(ctx context.Context, client *githost.Client, pat string, repo store.RepoView, run *store.ReviewRun, state store.AutoState, from string, result ocr.Result, lang string) error {
+// Return only findings published on this revision, excluding previously reported issues.
+func (e *Engine) publishAuto(ctx context.Context, client *githost.Client, pat string, repo store.RepoView, run *store.ReviewRun, state store.AutoState, from string, result ocr.Result, lang string) (*ocr.Result, error) {
 	if err := checkRevision(ctx, client, pat, repo, *run); err != nil {
-		return err
+		return nil, err
 	}
 	current, err := e.store.GetRepo(ctx, repo.ID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !current.Enabled || current.TriggerLabel != store.AutoTrigger || current.Owner != repo.Owner || current.Name != repo.Name || current.GitHostID != repo.GitHostID {
-		return errRepoChanged
+		return nil, errRepoChanged
 	}
 	original := len(result.Comments)
 	incremental := from == state.Head && state.Head != ""
@@ -107,14 +108,18 @@ func (e *Engine) publishAuto(ctx context.Context, client *githost.Client, pat st
 		body += fmt.Sprintf("\n\n%s · `%s` → `%s`", autoReviewKindLabel(lang, incremental), formatRangeEndpoint(from), formatRangeEndpoint(run.HeadSHA))
 		run.CommentURL, err = client.CreateIssueComment(ctx, pat, repo.Owner, repo.Name, run.PRNumber, body)
 		if err != nil {
-			return fmt.Errorf("post review: %w", err)
+			return nil, fmt.Errorf("post review: %w", err)
 		}
 	}
 	if err := e.store.SaveAutoSuccess(ctx, *run, keys); err != nil {
 		if run.CommentURL != "" {
-			return fmt.Errorf("comment posted but auto state save failed: %w", err)
+			return nil, fmt.Errorf("comment posted but auto state save failed: %w", err)
 		}
-		return err
+		return nil, err
 	}
-	return nil
+	if !shouldPost {
+		// All findings were previously reported. No new recipients to notify.
+		return nil, nil
+	}
+	return &result, nil
 }

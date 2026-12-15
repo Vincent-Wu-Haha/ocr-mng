@@ -30,7 +30,7 @@
 .fs .rules {padding:0;overflow:hidden}
 .fs .rules .title {padding:1.1rem 1.2rem .35rem}
 .fs #directory {margin:0;padding:0 1.2rem 1rem}
-.fs .grid {display:grid;grid-template-columns:1.1fr 1fr 1fr 4rem 5rem;gap:.85rem;align-items:center}
+.fs .grid {display:grid;grid-template-columns:1.2fr 1fr 1fr 1fr 3rem 4.5rem;gap:.85rem;align-items:center}
 .fs .grid>* {min-width:0;margin:0;overflow-wrap:anywhere}
 .fs .grid select {margin:0;width:100%;text-overflow:ellipsis}
 .fs .labels {color:#56647c;background:#f5f7fb;font-size:.86rem;padding:.6rem 1.2rem}
@@ -52,7 +52,7 @@
 .fs .status{white-space:nowrap;display:inline-block}
 .fs .toggle{cursor:pointer}
 .fs .sample h2 {margin-bottom:.4rem}
-@media(max-width:760px){
+@media(max-width:880px){
 .fs .cols{grid-template-columns:1fr}
 .fs .grid{grid-template-columns:minmax(0,1fr) auto}
 .fs .labels{display:none}
@@ -65,7 +65,7 @@
 </style>
 <div class="fs">
 <h1>飞书通知</h1>
-<p class="hint">默认按本次审查的提交作者邮箱匹配群成员。未匹配时只发群消息。</p>
+<p class="hint">默认按提交作者邮箱匹配群成员。勾选“审查完成”并指定架构负责人后，新发布的服务端架构问题只 @ 架构负责人，普通问题按常规设置提醒。两类问题同时出现时，在同一条消息中分行提醒，同一人只 @ 一次。未指定负责人时，所有问题均按常规设置提醒。</p>
 {{if .Flash}}<p role="status" class="card ok">{{.Flash}}</p>{{end}}
 <details class="card" {{if not .AppID}}open{{end}}>
 <summary>应用机器人　{{if .AppID}}<span class="status ok">已保存 · {{.AppID}}</span>{{else}}<span class="status">待配置</span>{{end}}　<small>仅应用凭据共用</small></summary>
@@ -90,7 +90,7 @@
 </div>
 <p id="directory" role="status" class="hint">{{if not .Rows}}先添加要审查的仓库，再为每个仓库配置飞书通知。{{else if .AppID}}正在读取机器人加入的群…{{else}}请先保存应用，或展开下方设置手动填写 ID 并保存草稿。{{end}}</p>
 {{if .Rows}}
-<div class="grid labels" aria-hidden="true"><span>仓库</span><span>目标群</span><span>@ 群成员（可选）</span><span>启用</span><span>操作</span></div>
+<div class="grid labels" aria-hidden="true"><span>仓库</span><span>目标群</span><span>常规提醒</span><span>服务端架构问题 @</span><span>启用</span><span>操作</span></div>
 {{range .Rows}}
 <form method="post" action="/feishu/route" id="repo-{{.ID}}" aria-label="{{.Name}} 通知规则" class="binding{{if eq $.RepoID .ID}} current{{end}}" data-repo="{{.Name}}">
 <fieldset>
@@ -104,6 +104,8 @@
 <label style="margin:0;font-size:.88rem"><input type="checkbox" name="by_author" {{checked .Route.ByAuthor}}> 按提交作者邮箱 @</label>
 <label class="fixed" {{if .Route.ByAuthor}}hidden{{end}}><span class="caption">@ 群成员（可选）</span>
 <select class="people" disabled aria-label="{{.Name}} @ 群成员"><option>请先选择群</option></select></label></div>
+<label class="choice"><span class="caption">服务端架构问题 @</span>
+<select class="architects" disabled aria-label="{{.Name}} 服务端架构问题 @"><option>请先选择群</option></select></label>
 <label class="toggle"><input aria-label="启用 {{.Name}} 的通知" type="checkbox" name="enabled" {{checked .Route.Enabled}} {{if not $.AppID}}disabled{{end}}> <span class="caption">启用通知</span></label>
 <button class="save" type="submit" aria-label="保存仓库配置 · {{.Name}}">保存</button>
 </div>
@@ -129,11 +131,13 @@
 <details class="manual" {{if not $.AppID}}open{{end}}><summary>查看或手动填写 ID</summary>
 <label>群 ID<input name="chat" value="{{.Route.ChatID}}" placeholder="oc_…" pattern="oc_[a-zA-Z0-9_\-]+"></label>
 <label class="fixedID" {{if .Route.ByAuthor}}hidden{{end}}>成员 Open ID<input name="member" value="{{.Route.MemberID}}" placeholder="ou_…" pattern="ou_[a-zA-Z0-9_\-]+"></label>
+<input type="hidden" name="previous_architecture_member" value="{{.Route.ArchitectureMemberID}}">
+<label>架构负责人 Open ID<input name="architecture_member" value="{{.Route.ArchitectureMemberID}}" placeholder="留空按常规设置提醒" pattern="ou_[a-zA-Z0-9_\-]+"></label>
 </details>
 </div>
 <div>
 <div class="sample">
-<h2>消息预览　<small>示例数据</small></h2>
+<h2>消息预览　<small class="scenario">示例数据</small></h2>
 <strong class="destination"></strong>
 <div class="bubble root"></div>
 <div class="topic"><small>话题 · 1 条回复</small><div class="bubble follow"></div></div>
@@ -187,6 +191,7 @@
    const field=name=>form.elements.namedItem(name);
    const byAuthor=field('by_author'),chat=field('chat'),member=field('member'),enabled=field('enabled');
    const groups=get('groups'),people=get('people'),msg=get('msg'),save=get('save');
+   const architects=get('architects'),architecture=field('architecture_member');
    const named=(select,input)=>select.value && select.value===input.value ? select.selectedOptions[0].text : input.value;
    function say(text,error=false){
      msg.classList.toggle('error',error);
@@ -194,62 +199,73 @@
    }
    function preview(){
      const thread=field('thread').checked, failure=!field('success').checked && field('failure').checked;
-     const demo={run:'123',reason:failure?'OCR 审查时请求超时':'',result:failure?'审查失败，OCR 审查时请求超时（运行 #123）。':'AI 审查提示 2 个问题，请核实。',repo:form.dataset.repo,pr:'42',status:failure?'审查失败':'审查完成',count:failure?'—':'2',link:'https://git.example.com/'+form.dataset.repo+'/pulls/42'};
+     const architectureAlert=field('success').checked && architecture.value;
+     const count=failure?'—':architectureAlert?'1':'2';
+     const demo={run:'123',reason:failure?'OCR 审查时请求超时':'',result:failure?'审查失败，OCR 审查时请求超时（运行 #123）。':'AI 审查提示 '+count+' 个问题，请核实。',repo:form.dataset.repo,pr:'42',status:failure?'审查失败':'审查完成',count,link:'https://git.example.com/'+form.dataset.repo+'/pulls/42'};
      const expand=name=>{
        let text=field(name).value;
        if(failure && name==='message' && !/\{(result|reason)\}/.test(text)) text+='\n{reason}（运行 #{run}）';
        return text.replace(/\{(repo|pr|status|count|link|result|reason|run)\}/g,(_,key)=>demo[key]);
      };
+     get('scenario').textContent=architectureAlert?'示例 · 发现服务端架构问题':'示例数据';
      const at=byAuthor.checked?'@提交作者 ':member.value?'@'+named(people,member)+' ':'';
+     const note=architectureAlert?'@'+named(architects,architecture)+' 有 1 条服务端架构问题，请核实。':'';
      get('destination').textContent=named(groups,chat)||'目标群';
-     get('root').textContent=(thread?'':at)+expand('message');
+     const root=expand('message');
+     get('root').textContent=thread?root:note?root+'\n'+note:at+root;
      get('topic').hidden=get('replyBox').hidden=!thread;
      field('reply').required=thread;
-     get('follow').textContent=at+expand('reply');
+     get('follow').textContent=note||at+expand('reply');
    }
    let generation=0;
+   function resetMembers(label){
+     for(const select of [people,architects]){
+       select.disabled=true;
+       select.replaceChildren(new Option(label,''));
+     }
+   }
+   function toggleAuthor(){
+     get('fixed').hidden=get('fixedID').hidden=member.disabled=byAuthor.checked;
+     preview();
+   }
    async function loadMembers(){
      const request=++generation,group=chat.value;
-     get('fixed').hidden=get('fixedID').hidden=member.disabled=byAuthor.checked;
-     if(byAuthor.checked){people.disabled=true;preview();return}
-     people.disabled=true;
-     people.replaceChildren(new Option(group?'正在读取…':'请先选择群',''));
+     resetMembers(!group?'请先选择群':rules.dataset.app?'正在读取…':'请先保存应用');
      preview();
-     if(!group || !rules.dataset.app){
-       people.replaceChildren(new Option(group?'请先保存应用':'请先选择群',''));
-       return;
-     }
+     if(!group || !rules.dataset.app)return;
      try{
        const members=await choices(group);
        if(request!==generation || group!==chat.value)return;
        const missing=fill(people,member,members,'不 @ 成员');
-       if(missing)say('该成员不在当前列表中，请重新选择。',true);
+       const missingArchitect=fill(architects,architecture,members,'按常规设置提醒');
+       if(missingArchitect || (!byAuthor.checked && missing))say('该成员不在当前列表中，请重新选择。',true);
        else if(!members.length)say('没有可选成员，请检查机器人权限。',true);
      }catch(err){
        if(request!==generation || group!==chat.value)return;
-       people.replaceChildren(new Option('读取失败',''));
+       resetMembers('读取失败');
        say('成员读取失败，请刷新或手动填写 ID。'+err.message,true);
      }
      preview();
    }
    function switchGroup(id){
      chat.value=id;
-     member.value='';
+     member.value=architecture.value='';
      groups.value=id;
      loadMembers();
    }
-   byAuthor.onchange=()=>loadMembers();
+   byAuthor.onchange=toggleAuthor;
    groups.onchange=()=>switchGroup(groups.value);
    chat.oninput=()=>{
      generation++;
      groups.value=chat.value;
-     member.value='';
-     people.disabled=true;
-     people.replaceChildren(new Option('请先选择群',''));
+     member.value=architecture.value='';
+     resetMembers('请先选择群');
    };
    chat.onchange=()=>{if(!chat.value || chat.validity.valid)loadMembers()};
    people.onchange=()=>{member.value=people.value;preview()};
    member.oninput=()=>{people.value=member.value};
+   architects.onchange=()=>{architecture.value=architects.value;preview()};
+   architecture.oninput=()=>{architects.value=architecture.value};
    form.addEventListener('input',()=>{
      form.dataset.dirty='true';
      say('有未保存的修改');
@@ -257,13 +273,16 @@
    });
    form.addEventListener('invalid',e=>{
      get('more').open=true;
-     if(e.target===chat||e.target===member)get('manual').open=true;
+     if(e.target===chat||e.target===member||e.target===architecture)get('manual').open=true;
    },true);
    form.onsubmit=async event=>{
      event.preventDefault();
      if(enabled.checked && !chat.value){say('启用通知前，请选择目标群。',true);groups.focus();return}
      if(!byAuthor.checked && enabled.checked && member.value && !people.disabled && people.selectedOptions[0]?.dataset.unmatched){
        say('请重新选择该群的成员，或选择不 @ 成员。',true);return;
+     }
+     if(enabled.checked && architecture.value && !architects.disabled && architects.selectedOptions[0]?.dataset.unmatched){
+       say('请重新选择架构负责人，或选择按常规设置提醒。',true);return;
      }
      const body=new URLSearchParams(new FormData(form));
      const fields=form.querySelector('fieldset');
@@ -277,13 +296,14 @@
        if(String(result.repo)!==field('repo').value)throw new Error('无法确认仓库，请刷新后检查。');
        get('status').textContent=result.enabled?'已启用':'已关闭';
        get('status').classList.toggle('ok',result.enabled);
+       field('previous_architecture_member').value=architecture.value;
        get('replace')?.remove();
        delete form.dataset.dirty;
        say('已保存 · '+(result.enabled?'下次审查生效':'通知已关闭'));
      }catch(err){say('保存失败，'+err.message,true)}
      finally{fields.disabled=false;save.textContent='保存'}
    };
-   preview();
+   toggleAuthor();
    return ()=>{
      if(!form.dataset.dirty)say('');
      if(fill(groups,chat,chats,'请选择群'))say('未找到已保存的群，请检查机器人是否已加入。',true);
