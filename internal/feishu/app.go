@@ -15,12 +15,16 @@ import (
 	"time"
 )
 
-type App struct{ ID, Secret string }
+type App struct {
+	ID, Secret string
+	// AuthorIDs is stored with the encrypted credentials and scoped to this app.
+	AuthorIDs map[string]string `json:",omitempty"`
+}
 
 type Route struct {
-	AppID, ChatID, MemberID               string
-	Enabled, OnSuccess, OnFailure, Thread bool
-	Message, Reply                        string
+	AppID, ChatID, MemberID                         string
+	Enabled, OnSuccess, OnFailure, Thread, ByAuthor bool
+	Message, Reply                                  string
 }
 
 type Choice struct {
@@ -35,12 +39,15 @@ var (
 	validMessage = regexp.MustCompile(`^om_[a-zA-Z0-9_-]+$`)
 )
 
-const DefaultMessage = "代码审查 · {repo} #{pr}\n{status} · 问题数 {count}\n{link}"
-const DefaultReply = "请查看这次代码审查结果。"
+const DefaultMessage = "代码审查 · {repo} #{pr}\n{result}\n{link}"
+const DefaultReply = "{result}"
 
 func (r Route) Validate() error {
 	if r.ChatID != "" && !validChat.MatchString(r.ChatID) {
 		return errors.New("群 ID 应以 oc_ 开头")
+	}
+	if r.ByAuthor && r.MemberID != "" {
+		return errors.New("按提交作者通知时不能同时指定固定成员")
 	}
 	if r.MemberID != "" && r.ChatID == "" {
 		return errors.New("指定成员时请选择目标群")
@@ -75,6 +82,10 @@ type response struct {
 		ID    string `json:"message_id"`
 		More  bool   `json:"has_more"`
 		Next  string `json:"page_token"`
+		Users []struct {
+			Email string `json:"email"`
+			ID    string `json:"user_id"`
+		} `json:"user_list"`
 		Items []struct {
 			Chat   string `json:"chat_id"`
 			Member string `json:"member_id"`
@@ -182,7 +193,40 @@ func (c *client) list(ctx context.Context, chat string) ([]Choice, error) {
 	return nil, errors.New("群或成员列表分页不完整，请手动填写 ID")
 }
 
-func (a App) Deliver(ctx context.Context, r Route, root, reply, runKey string) error {
+// Only mention a unique member of the configured chat. Never fall back to
+// a repository owner when a commit author is unknown or has left the chat.
+func (c *client) authorMember(ctx context.Context, chat, email string, ids map[string]string) (string, error) {
+	if email == "" {
+		return "", errors.New("缺少提交作者邮箱")
+	}
+	id, ok := ids[email]
+	if !ok {
+		resp, err := c.call(ctx, "contact/v3/users/batch_get_id?user_id_type=open_id", map[string]any{"emails": []string{email}})
+		if err != nil {
+			return "", err
+		}
+		users := resp.Data.Users
+		if len(users) != 1 || !strings.EqualFold(users[0].Email, email) {
+			return "", errors.New("邮箱未唯一匹配")
+		}
+		id = users[0].ID
+	}
+	if !validMember.MatchString(id) {
+		return "", errors.New("未找到有效成员")
+	}
+	members, err := c.list(ctx, chat)
+	if err != nil {
+		return "", err
+	}
+	for _, m := range members {
+		if m.ID == id {
+			return id, nil
+		}
+	}
+	return "", errors.New("提交作者不在目标群")
+}
+
+func (a App) Deliver(ctx context.Context, r Route, root, reply, runKey, email string) error {
 	if err := r.Validate(); err != nil {
 		return err
 	}
@@ -193,12 +237,31 @@ func (a App) Deliver(ctx context.Context, r Route, root, reply, runKey string) e
 	if err != nil {
 		return err
 	}
-	return c.deliver(ctx, r, root, reply, runKey)
+	var matchErr error
+	if r.ByAuthor {
+		matchCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
+		r.MemberID, matchErr = c.authorMember(matchCtx, r.ChatID, email, a.AuthorIDs)
+		cancel()
+		if matchErr != nil {
+			r.Thread = false
+		}
+	}
+	if err := c.deliver(ctx, r, root, reply, runKey); err != nil {
+		return err
+	}
+	if matchErr != nil {
+		return fmt.Errorf("已发群消息，未能提醒提交作者: %w", matchErr)
+	}
+	return nil
 }
 
 func (c *client) deliver(ctx context.Context, r Route, root, reply, runKey string) error {
 	if r.MemberID != "" {
-		mention := `<at user_id="` + r.MemberID + `">负责人</at> `
+		label := "负责人"
+		if r.ByAuthor {
+			label = "提交作者"
+		}
+		mention := `<at user_id="` + r.MemberID + `">` + label + `</at> `
 		if r.Thread {
 			reply = mention + reply
 		} else {

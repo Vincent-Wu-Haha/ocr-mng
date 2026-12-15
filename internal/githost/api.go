@@ -3,10 +3,12 @@ package githost
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"net/mail"
 	"net/url"
 	"strings"
 	"time"
@@ -313,4 +315,35 @@ func (c *Client) do(ctx context.Context, pat, method, url string, payload any) (
 		return nil, &httpError{resp.StatusCode, fmt.Errorf("git host API %s %s: %s", method, url, strings.TrimSpace(string(respBody)))}
 	}
 	return respBody, nil
+}
+
+// CommitAuthorEmail resolves the exact reviewed revision, even after a new push.
+func (c *Client) CommitAuthorEmail(ctx context.Context, pat, owner, repo, sha string) (string, error) {
+	if len(sha) != 40 && len(sha) != 64 {
+		return "", fmt.Errorf("missing full commit SHA")
+	}
+	if _, err := hex.DecodeString(sha); err != nil {
+		return "", fmt.Errorf("invalid commit SHA")
+	}
+	path := "commits/"
+	if c.kind == "gitea" {
+		path = "git/commits/"
+	}
+	endpoint := fmt.Sprintf("%s/repos/%s/%s/%s%s?stat=false&files=false", c.apiBase, url.PathEscape(owner), url.PathEscape(repo), path, sha)
+	body, err := c.do(ctx, pat, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return "", fmt.Errorf("commit lookup failed")
+	}
+	var commit struct {
+		SHA    string
+		Commit struct{ Author struct{ Email string } }
+	}
+	if json.Unmarshal(body, &commit) != nil || !strings.EqualFold(commit.SHA, sha) {
+		return "", fmt.Errorf("commit identity mismatch")
+	}
+	email := strings.ToLower(strings.TrimSpace(commit.Commit.Author.Email))
+	if addr, err := mail.ParseAddress(email); err != nil || addr.Address != email {
+		return "", fmt.Errorf("invalid author email")
+	}
+	return email, nil
 }

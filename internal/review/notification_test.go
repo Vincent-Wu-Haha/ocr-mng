@@ -64,7 +64,7 @@ func TestNotifyPerRepository(t *testing.T) {
 						t.Fatal(err)
 					}
 					if calls == 2 {
-						expected := "审查完成"
+						expected := "结果不完整"
 						if status == "failed" {
 							expected = "审查失败"
 						}

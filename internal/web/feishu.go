@@ -82,7 +82,7 @@ func (s *Server) feishuPage(w http.ResponseWriter, r *http.Request) {
 	for _, repo := range repos {
 		cfg := hooks[repo.ID]
 		row := routeRow{ID: repo.ID, Name: repo.Owner + "/" + repo.Name, Host: repo.HostName, Legacy: cfg.URL != "", Saved: cfg.Route != nil,
-			Route: feishu.Route{Thread: true, OnSuccess: true, OnFailure: true, Message: feishu.DefaultMessage, Reply: feishu.DefaultReply}}
+			Route: feishu.Route{ByAuthor: true, Thread: true, OnSuccess: true, OnFailure: true, Message: feishu.DefaultMessage, Reply: feishu.DefaultReply}}
 		if cfg.Route != nil {
 			row.Route = *cfg.Route
 			if row.Route.AppID != "" && row.Route.AppID != app.ID {
@@ -141,6 +141,9 @@ func (s *Server) feishuApp(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "更换应用会暂停原应用的通知，请确认更换", 409)
 		return
 	}
+	if app.ID == prev.ID {
+		app.AuthorIDs = prev.AuthorIDs
+	}
 	if err := app.Verify(ctx); err != nil {
 		http.Error(w, err.Error(), 400)
 		return
@@ -189,7 +192,10 @@ func (s *Server) feishuRoute(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "请确认替换普通群机器人", 409)
 		return
 	}
-	route := feishu.Route{AppID: app.ID, ChatID: value("chat"), MemberID: value("member"), Enabled: on("enabled"), Thread: on("thread"), OnSuccess: on("success"), OnFailure: on("failure"), Message: value("message"), Reply: value("reply")}
+	route := feishu.Route{AppID: app.ID, ChatID: value("chat"), MemberID: value("member"), ByAuthor: on("by_author"), Enabled: on("enabled"), Thread: on("thread"), OnSuccess: on("success"), OnFailure: on("failure"), Message: value("message"), Reply: value("reply")}
+	if route.ByAuthor {
+		route.MemberID = ""
+	}
 	if err := route.Validate(); err != nil {
 		http.Error(w, err.Error(), 400)
 		return

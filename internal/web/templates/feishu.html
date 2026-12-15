@@ -10,6 +10,7 @@
 .fs .row {display:flex;align-items:center;gap:1rem;flex-wrap:wrap}
 .fs .row label {margin:0}
 .fs button,.fs .btn {display:inline-block;cursor:pointer;background:#2563eb;color:white;border:none;border-radius:6px;text-decoration:none;padding:.5rem 1rem;font:inherit}
+.fs [hidden] {display:none!important}
 .fs label {display:block;margin-top:.75rem;font-weight:600}
 .fs :is(input:not([type=checkbox]),select,textarea) {width:100%;box-sizing:border-box;margin-top:.25rem}
 .fs .card {background:white;border-radius:8px;margin-bottom:1rem;padding:1rem 1.2rem;border:1px solid #e1e6ef;box-shadow:none}
@@ -64,11 +65,11 @@
 </style>
 <div class="fs">
 <h1>飞书通知</h1>
-<p class="hint">按仓库选择接收群和要 @ 的成员。每行独立保存，互不影响。</p>
+<p class="hint">默认按本次审查的提交作者邮箱匹配群成员。未匹配时只发群消息。</p>
 {{if .Flash}}<p role="status" class="card ok">{{.Flash}}</p>{{end}}
 <details class="card" {{if not .AppID}}open{{end}}>
 <summary>应用机器人　{{if .AppID}}<span class="status ok">已保存 · {{.AppID}}</span>{{else}}<span class="status">待配置</span>{{end}}　<small>仅应用凭据共用</small></summary>
-<p class="hint">在<a href="https://open.feishu.cn/app" target="_blank" rel="noreferrer">飞书开放平台</a>创建企业自建应用，开启机器人。授予以应用身份发送消息、读取群列表和群成员的权限，发布后将机器人加入目标群。已知 ID 时可手动填写群和成员。</p>
+<p class="hint">在<a href="https://open.feishu.cn/app" target="_blank" rel="noreferrer">飞书开放平台</a>创建企业自建应用，开启机器人。授予以应用身份发送消息、读取群列表和群成员的权限，发布后将机器人加入目标群。新邮箱自动查询需要开通「通过手机号或邮箱获取用户 ID」权限。</p>
 <form method="post" action="/feishu/app">
 <input type="hidden" name="repo" value="{{.RepoID}}">
 <div class="cols">
@@ -99,8 +100,10 @@
 <div class="identity"><strong>{{.Name}}</strong><div class="host">{{.Host}}</div></div>
 <label class="choice"><span class="caption">目标群</span>
 <select class="groups" disabled aria-label="{{.Name}} 目标群"><option>请选择群</option></select></label>
-<label class="choice"><span class="caption">@ 群成员（可选）</span>
-<select class="people" disabled aria-label="{{.Name}} @ 群成员"><option>请先选择群</option></select></label>
+<div class="choice">
+<label style="margin:0;font-size:.88rem"><input type="checkbox" name="by_author" {{checked .Route.ByAuthor}}> 按提交作者邮箱 @</label>
+<label class="fixed" {{if .Route.ByAuthor}}hidden{{end}}><span class="caption">@ 群成员（可选）</span>
+<select class="people" disabled aria-label="{{.Name}} @ 群成员"><option>请先选择群</option></select></label></div>
 <label class="toggle"><input aria-label="启用 {{.Name}} 的通知" type="checkbox" name="enabled" {{checked .Route.Enabled}} {{if not $.AppID}}disabled{{end}}> <span class="caption">启用通知</span></label>
 <button class="save" type="submit" aria-label="保存仓库配置 · {{.Name}}">保存</button>
 </div>
@@ -119,13 +122,13 @@
 <label><input type="checkbox" name="failure" {{checked .Route.OnFailure}}> 审查失败</label>
 </div>
 <label>群消息<textarea name="message" rows="3" required>{{.Route.Message}}</textarea></label>
-<small>可用变量含 {repo} 仓库、{pr} 编号、{status} 状态、{count} 问题数、{link} 链接。</small>
+<small>可用变量含 {result} 审查结论（问题数或合入提示）、{repo} 仓库、{pr} 编号、{status} 状态、{count} 问题数、{link} 链接。</small>
 <label><input type="checkbox" name="thread" {{checked .Route.Thread}}> 在话题回复中 @ 成员</label>
 <label class="replyBox">话题首条回复<textarea name="reply" rows="2">{{.Route.Reply}}</textarea></label>
 <small>关闭话题后，所选成员会在群消息中被 @。</small>
 <details class="manual" {{if not $.AppID}}open{{end}}><summary>查看或手动填写 ID</summary>
 <label>群 ID<input name="chat" value="{{.Route.ChatID}}" placeholder="oc_…" pattern="oc_[a-zA-Z0-9_\-]+"></label>
-<label>成员 Open ID<input name="member" value="{{.Route.MemberID}}" placeholder="ou_…" pattern="ou_[a-zA-Z0-9_\-]+"></label>
+<label class="fixedID" {{if .Route.ByAuthor}}hidden{{end}}>成员 Open ID<input name="member" value="{{.Route.MemberID}}" placeholder="ou_…" pattern="ou_[a-zA-Z0-9_\-]+"></label>
 </details>
 </div>
 <div>
@@ -182,7 +185,7 @@
  function bind(form){
    const get=cls=>form.querySelector('.'+cls);
    const field=name=>form.elements.namedItem(name);
-   const chat=field('chat'),member=field('member'),enabled=field('enabled');
+   const byAuthor=field('by_author'),chat=field('chat'),member=field('member'),enabled=field('enabled');
    const groups=get('groups'),people=get('people'),msg=get('msg'),save=get('save');
    const named=(select,input)=>select.value && select.value===input.value ? select.selectedOptions[0].text : input.value;
    function say(text,error=false){
@@ -191,9 +194,9 @@
    }
    function preview(){
      const thread=field('thread').checked, failure=!field('success').checked && field('failure').checked;
-     const demo={repo:form.dataset.repo,pr:'42',status:failure?'审查失败':'审查完成',count:failure?'—':'2',link:'https://git.example.com/'+form.dataset.repo+'/pulls/42'};
-     const expand=name=>field(name).value.replace(/\{(repo|pr|status|count|link)\}/g,(_,key)=>demo[key]);
-     const at=member.value?'@'+named(people,member)+' ':'';
+     const demo={result:failure?'审查失败，请查看运行记录。':'AI 审查提示 2 个问题，请核实。',repo:form.dataset.repo,pr:'42',status:failure?'审查失败':'审查完成',count:failure?'—':'2',link:'https://git.example.com/'+form.dataset.repo+'/pulls/42'};
+     const expand=name=>field(name).value.replace(/\{(repo|pr|status|count|link|result)\}/g,(_,key)=>demo[key]);
+     const at=byAuthor.checked?'@提交作者 ':member.value?'@'+named(people,member)+' ':'';
      get('destination').textContent=named(groups,chat)||'目标群';
      get('root').textContent=(thread?'':at)+expand('message');
      get('topic').hidden=get('replyBox').hidden=!thread;
@@ -203,6 +206,8 @@
    let generation=0;
    async function loadMembers(){
      const request=++generation,group=chat.value;
+     get('fixed').hidden=get('fixedID').hidden=member.disabled=byAuthor.checked;
+     if(byAuthor.checked){people.disabled=true;preview();return}
      people.disabled=true;
      people.replaceChildren(new Option(group?'正在读取…':'请先选择群',''));
      preview();
@@ -229,6 +234,7 @@
      groups.value=id;
      loadMembers();
    }
+   byAuthor.onchange=()=>loadMembers();
    groups.onchange=()=>switchGroup(groups.value);
    chat.oninput=()=>{
      generation++;
@@ -252,7 +258,7 @@
    form.onsubmit=async event=>{
      event.preventDefault();
      if(enabled.checked && !chat.value){say('启用通知前，请选择目标群。',true);groups.focus();return}
-     if(enabled.checked && member.value && !people.disabled && people.selectedOptions[0]?.dataset.unmatched){
+     if(!byAuthor.checked && enabled.checked && member.value && !people.disabled && people.selectedOptions[0]?.dataset.unmatched){
        say('请重新选择该群的成员，或选择不 @ 成员。',true);return;
      }
      const body=new URLSearchParams(new FormData(form));

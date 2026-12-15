@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -58,11 +59,11 @@ func TestFeishuRouting(t *testing.T) {
 	send("/feishu/route", form, true, 303)
 	form.Set("enabled", "on")
 	send("/feishu/route", form, true, 400)
-	app := feishu.App{ID: "cli_test", Secret: "secret-not-for-page"}
+	app := feishu.App{ID: "cli_test", Secret: "secret-not-for-page", AuthorIDs: map[string]string{"private@example.org": "ou_author"}}
 	if err := s.store.SaveFeishuApp(ctx, app); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := s.store.FeishuApp(ctx); err != nil || got != app {
+	if got, err := s.store.FeishuApp(ctx); err != nil || !reflect.DeepEqual(got, app) {
 		t.Fatal("credentials not persisted")
 	}
 	send("/feishu/route", form, true, 409)
@@ -75,10 +76,17 @@ func TestFeishuRouting(t *testing.T) {
 		t.Fatal("wrong settings")
 	}
 	body := send(page, nil, true, 200)
-	if strings.Contains(body, app.Secret) || !strings.Contains(body, "oc_one") || !strings.Contains(body, "ou_two") || !strings.Contains(body, "</html>") {
+	if strings.Contains(body, app.Secret) || strings.Contains(body, "private@example.org") || !strings.Contains(body, "oc_one") || !strings.Contains(body, "ou_two") || !strings.Contains(body, "</html>") {
 		t.Fatal("rendered config")
 	}
 	send("/repos/"+rid+"/feishu", url.Values{"disconnect": {"on"}}, true, 409)
+	form.Set("by_author", "on")
+	send("/feishu/route", form, true, 303)
+	author, err := s.store.Feishu(ctx, id)
+	if err != nil || author.Route == nil || !author.Route.ByAuthor || author.Route.MemberID != "" {
+		t.Fatal("fixed recipient retained")
+	}
+	form.Del("by_author")
 	form.Set("member", "all")
 	send("/feishu/route", form, true, 400)
 	if err := s.store.SaveFeishuApp(ctx, feishu.App{ID: "cli_new", Secret: "new"}); err != nil {
