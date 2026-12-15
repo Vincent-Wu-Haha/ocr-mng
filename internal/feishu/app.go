@@ -23,6 +23,7 @@ type App struct {
 
 type Route struct {
 	AppID, ChatID, MemberID                         string
+	ArchitectureMemberID                            string `json:",omitempty"`
 	Enabled, OnSuccess, OnFailure, Thread, ByAuthor bool
 	Message, Reply                                  string
 }
@@ -49,11 +50,14 @@ func (r Route) Validate() error {
 	if r.ByAuthor && r.MemberID != "" {
 		return errors.New("按提交作者通知时不能同时指定固定成员")
 	}
-	if r.MemberID != "" && r.ChatID == "" {
+	if (r.MemberID != "" || r.ArchitectureMemberID != "") && r.ChatID == "" {
 		return errors.New("指定成员时请选择目标群")
 	}
 	if r.MemberID != "" && !validMember.MatchString(r.MemberID) {
 		return errors.New("成员 Open ID 应以 ou_ 开头")
+	}
+	if r.ArchitectureMemberID != "" && !validMember.MatchString(r.ArchitectureMemberID) {
+		return errors.New("架构负责人 Open ID 应以 ou_ 开头")
 	}
 	if !r.OnFailure && !r.OnSuccess && r.Enabled {
 		return errors.New("请至少选择一种触发条件")
@@ -193,9 +197,7 @@ func (c *client) list(ctx context.Context, chat string) ([]Choice, error) {
 	return nil, errors.New("群或成员列表分页不完整，请手动填写 ID")
 }
 
-// Only mention a unique member of the configured chat. Never fall back to
-// a repository owner when a commit author is unknown or has left the chat.
-func (c *client) authorMember(ctx context.Context, chat, email string, ids map[string]string) (string, error) {
+func (c *client) authorID(ctx context.Context, email string, ids map[string]string) (string, error) {
 	if email == "" {
 		return "", errors.New("缺少提交作者邮箱")
 	}
@@ -214,19 +216,62 @@ func (c *client) authorMember(ctx context.Context, chat, email string, ids map[s
 	if !validMember.MatchString(id) {
 		return "", errors.New("未找到有效成员")
 	}
-	members, err := c.list(ctx, chat)
-	if err != nil {
-		return "", err
+	return id, nil
+}
+
+// Check both recipients against the same membership snapshot. Resolve the
+// architecture recipient first so a slow author lookup cannot suppress it.
+func (c *client) matchRecipients(ctx context.Context, r *Route, email string, ids map[string]string) error {
+	var members []Choice
+	var listErr error
+	check := func(id, role string) (string, error) {
+		if members == nil && listErr == nil {
+			members, listErr = c.list(ctx, r.ChatID)
+		}
+		if listErr != nil {
+			return "", listErr
+		}
+		for _, m := range members {
+			if m.ID == id {
+				return id, nil
+			}
+		}
+		return "", errors.New(role + "不在目标群")
 	}
-	for _, m := range members {
-		if m.ID == id {
-			return id, nil
+
+	var archErr, authorErr error
+	if r.ArchitectureMemberID != "" {
+		r.ArchitectureMemberID, archErr = check(r.ArchitectureMemberID, "架构负责人")
+		if archErr != nil {
+			archErr = fmt.Errorf("未能提醒架构负责人: %w", archErr)
 		}
 	}
-	return "", errors.New("提交作者不在目标群")
+	if r.ByAuthor {
+		r.MemberID, authorErr = c.authorID(ctx, email, ids)
+		if authorErr == nil {
+			r.MemberID, authorErr = check(r.MemberID, "提交作者")
+		}
+		if authorErr != nil {
+			authorErr = fmt.Errorf("未能提醒提交作者: %w", authorErr)
+			if r.ArchitectureMemberID == "" {
+				r.Thread = false
+			}
+		}
+	}
+	return errors.Join(archErr, authorErr)
 }
 
 func (a App) Deliver(ctx context.Context, r Route, root, reply, runKey, email string) error {
+	r.ArchitectureMemberID = ""
+	return a.deliver(ctx, r, root, reply, runKey, email)
+}
+
+// DeliverArchitecture adds the configured architecture reviewer to the normal notification.
+func (a App) DeliverArchitecture(ctx context.Context, r Route, root, reply, runKey, email string) error {
+	return a.deliver(ctx, r, root, reply, runKey, email)
+}
+
+func (a App) deliver(ctx context.Context, r Route, root, reply, runKey, email string) error {
 	if err := r.Validate(); err != nil {
 		return err
 	}
@@ -238,35 +283,36 @@ func (a App) Deliver(ctx context.Context, r Route, root, reply, runKey, email st
 		return err
 	}
 	var matchErr error
-	if r.ByAuthor {
+	if r.ByAuthor || r.ArchitectureMemberID != "" {
 		matchCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
-		r.MemberID, matchErr = c.authorMember(matchCtx, r.ChatID, email, a.AuthorIDs)
+		matchErr = c.matchRecipients(matchCtx, &r, email, a.AuthorIDs)
 		cancel()
-		if matchErr != nil {
-			r.Thread = false
-		}
 	}
 	if err := c.deliver(ctx, r, root, reply, runKey); err != nil {
 		return err
 	}
 	if matchErr != nil {
-		return fmt.Errorf("已发群消息，未能提醒提交作者: %w", matchErr)
+		return fmt.Errorf("已发群消息，%w", matchErr)
 	}
 	return nil
 }
 
 func (c *client) deliver(ctx context.Context, r Route, root, reply, runKey string) error {
+	var mention string
 	if r.MemberID != "" {
 		label := "负责人"
 		if r.ByAuthor {
 			label = "提交作者"
 		}
-		mention := `<at user_id="` + r.MemberID + `">` + label + `</at> `
-		if r.Thread {
-			reply = mention + reply
-		} else {
-			root = mention + root
-		}
+		mention = `<at user_id="` + r.MemberID + `">` + label + `</at> `
+	}
+	if r.ArchitectureMemberID != "" && r.ArchitectureMemberID != r.MemberID {
+		mention += `<at user_id="` + r.ArchitectureMemberID + `">架构负责人</at> `
+	}
+	if r.Thread {
+		reply = mention + reply
+	} else {
+		root = mention + root
 	}
 	body := func(text, kind string) map[string]any {
 		content, _ := json.Marshal(map[string]string{"text": text})

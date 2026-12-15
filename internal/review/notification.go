@@ -75,7 +75,7 @@ func notificationText(run store.ReviewRun, host store.GitHost) string {
 	return expandMessage(run, host).Replace("Open Code Review · {repo} #{pr}\n{result}\n{link}")
 }
 
-func (e *Engine) notify(runID int64, sizeSkip *sizeLimitExceeded) error {
+func (e *Engine) notify(runID int64, sizeSkip *sizeLimitExceeded, published *ocr.Result) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
 	run, err := e.store.GetReviewRun(ctx, runID)
@@ -125,7 +125,20 @@ func (e *Engine) notify(runID int64, sizeSkip *sizeLimitExceeded) error {
 		if (run.Status == "failed" || run.Status == store.RunSkipped) && !strings.Contains(message, "{result}") && !strings.Contains(message, "{reason}") {
 			message += "\n{reason}（运行 #{run}）"
 		}
-		return app.Deliver(ctx, *r, vars.Replace(message), vars.Replace(r.Reply), fmt.Sprintf("%d-%d-%s", run.RepoID, run.ID, run.HeadSHA), email)
+		deliver := app.Deliver
+		reply := r.Reply
+		if run.Status == "success" && r.ArchitectureMemberID != "" {
+			if count := serverArchitectureCount(published); count > 0 {
+				deliver = app.DeliverArchitecture
+				note := fmt.Sprintf("本次新增 %d 条服务端架构问题，请核实。", count)
+				if r.Thread {
+					reply += "\n" + note
+				} else {
+					message += "\n" + note
+				}
+			}
+		}
+		return deliver(ctx, *r, vars.Replace(message), vars.Replace(reply), fmt.Sprintf("%d-%d-%s", run.RepoID, run.ID, run.HeadSHA), email)
 	}
 	return feishu.Send(ctx, hook.URL, hook.Secret, notificationText(run, host))
 }

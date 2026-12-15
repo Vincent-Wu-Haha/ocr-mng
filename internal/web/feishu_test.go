@@ -70,22 +70,51 @@ func TestFeishuRouting(t *testing.T) {
 	form.Set("app_id", app.ID)
 	form.Set("chat", "oc_one")
 	form.Set("member", "ou_two")
+	form.Set("architecture_member", "ou_arch")
 	send("/feishu/route", form, true, 303)
 	saved, err := s.store.Feishu(ctx, id)
-	if err != nil || saved.Route == nil || !saved.Route.Enabled || !saved.Route.Thread || saved.Route.OnFailure || saved.Route.MemberID != "ou_two" {
+	if err != nil || saved.Route == nil || !saved.Route.Enabled || !saved.Route.Thread || saved.Route.OnFailure || saved.Route.MemberID != "ou_two" || saved.Route.ArchitectureMemberID != "ou_arch" {
 		t.Fatal("wrong settings")
 	}
 	body := send(page, nil, true, 200)
 	if strings.Contains(body, app.Secret) || strings.Contains(body, "private@example.org") || !strings.Contains(body, "oc_one") || !strings.Contains(body, "ou_two") || !strings.Contains(body, "</html>") {
 		t.Fatal("rendered config")
 	}
+	if !strings.Contains(body, "服务端架构问题额外 @") || !strings.Contains(body, `name="architecture_member" value="ou_arch"`) {
+		t.Fatal("architecture recipient missing from settings")
+	}
 	send("/repos/"+rid+"/feishu", url.Values{"disconnect": {"on"}}, true, 409)
+	// An old page without this field must not drop an existing recipient.
+	form.Del("architecture_member")
 	form.Set("by_author", "on")
 	send("/feishu/route", form, true, 303)
 	author, err := s.store.Feishu(ctx, id)
-	if err != nil || author.Route == nil || !author.Route.ByAuthor || author.Route.MemberID != "" {
-		t.Fatal("fixed recipient retained")
+	if err != nil || author.Route == nil || !author.Route.ByAuthor || author.Route.MemberID != "" || author.Route.ArchitectureMemberID != "ou_arch" {
+		t.Fatal("switching to author mode changed the wrong recipient")
 	}
+	form.Set("previous_architecture_member", "")
+	form.Set("architecture_member", "")
+	send("/feishu/route", form, true, 409)
+	form.Set("previous_architecture_member", "ou_arch")
+	form.Set("architecture_member", "all")
+	send("/feishu/route", form, true, 400)
+	form.Set("architecture_member", "")
+	send("/feishu/route", form, true, 303)
+	if cfg, err := s.store.Feishu(ctx, id); err != nil || cfg.Route == nil || !cfg.Route.ByAuthor || cfg.Route.ArchitectureMemberID != "" {
+		t.Fatal("explicitly clearing architecture recipient failed")
+	}
+	form.Set("previous_architecture_member", "")
+	form.Set("architecture_member", "ou_arch")
+	send("/feishu/route", form, true, 303)
+	form.Del("previous_architecture_member")
+	form.Del("architecture_member")
+	form.Set("chat", "oc_next")
+	send("/feishu/route", form, true, 303)
+	if cfg, err := s.store.Feishu(ctx, id); err != nil || cfg.Route == nil || cfg.Route.ArchitectureMemberID != "" {
+		t.Fatal("carried architecture recipient to another group")
+	}
+	form.Set("architecture_member", "ou_arch")
+	send("/feishu/route", form, true, 303)
 	form.Del("by_author")
 	form.Set("member", "all")
 	send("/feishu/route", form, true, 400)
@@ -93,7 +122,7 @@ func TestFeishuRouting(t *testing.T) {
 		t.Fatal(err)
 	}
 	body = send(page, nil, true, 200)
-	if !strings.Contains(body, "应用已变更") || strings.Contains(body, "ou_two") {
+	if !strings.Contains(body, "应用已变更") || strings.Contains(body, "ou_two") || strings.Contains(body, "ou_arch") {
 		t.Fatal("route should be suspended")
 	}
 }
@@ -117,6 +146,7 @@ func TestIndependentFeishuRows(t *testing.T) {
 	save := func(id int64, suffix string, enabled bool) {
 		t.Helper()
 		form := url.Values{"app_id": {app.ID}, "repo": {strconv.FormatInt(id, 10)}, "chat": {"oc_" + suffix}, "member": {"ou_" + suffix}, "thread": {"on"}, "message": {"Notice " + suffix}, "reply": {"Reply " + suffix}, "failure": {"on"}}
+		form.Set("architecture_member", "ou_arch_"+suffix)
 		if enabled {
 			form.Set("enabled", "on")
 		}
@@ -148,7 +178,7 @@ func TestIndependentFeishuRows(t *testing.T) {
 	for id, suffix := range map[int64]string{first: "gamma", second: "beta"} {
 		_, rest, ok := strings.Cut(html, `id="repo-`+strconv.FormatInt(id, 10)+`"`)
 		row, _, _ := strings.Cut(rest, "</form>")
-		if !ok || !strings.Contains(row, "oc_"+suffix) || !strings.Contains(row, "ou_"+suffix) || !strings.Contains(row, "Notice "+suffix) || strings.Contains(row, "已启用") != (id == second) {
+		if !ok || !strings.Contains(row, "oc_"+suffix) || !strings.Contains(row, "ou_"+suffix) || !strings.Contains(row, "ou_arch_"+suffix) || !strings.Contains(row, "Notice "+suffix) || strings.Contains(row, "已启用") != (id == second) {
 			t.Fatal("row mismatch", id)
 		}
 	}

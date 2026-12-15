@@ -3,13 +3,15 @@ package review
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/jo3qma/ocr-mng/internal/feishu"
-	"github.com/jo3qma/ocr-mng/internal/store"
 	"io"
 	"net/http"
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/jo3qma/ocr-mng/internal/feishu"
+	"github.com/jo3qma/ocr-mng/internal/ocr"
+	"github.com/jo3qma/ocr-mng/internal/store"
 )
 
 func TestAuthorNotification(t *testing.T) {
@@ -31,7 +33,7 @@ func TestAuthorNotification(t *testing.T) {
 	if err = st.SaveFeishuApp(ctx, app); err != nil {
 		t.Fatal(err)
 	}
-	r := feishu.Route{AppID: app.ID, Enabled: true, Thread: true, ByAuthor: true, OnSuccess: true, OnFailure: true, ChatID: "oc_team", Message: feishu.DefaultMessage, Reply: feishu.DefaultReply}
+	r := feishu.Route{AppID: app.ID, Enabled: true, Thread: true, ByAuthor: true, ArchitectureMemberID: "ou_arch", OnSuccess: true, OnFailure: true, ChatID: "oc_team", Message: feishu.DefaultMessage, Reply: feishu.DefaultReply}
 	if err = st.SaveFeishu(ctx, repo, store.FeishuHook{Route: &r}); err != nil {
 		t.Fatal(err)
 	}
@@ -42,6 +44,8 @@ func TestAuthorNotification(t *testing.T) {
 		name, email, member, status, raw, expect string
 		mention                                  bool
 	}{
+		{"architecture", "alias@example.com", "ou_author", "success", `{"status":"complete","comments":[{"content":"「服务端架构·接口」sensitive text"},{"content":"「服务端架构·流程」secret"}]}`, "2 个问题", true},
+		{"ordinary", "alias@example.com", "ou_author", "success", `{"status":"complete","comments":[{"content":"「架构·接口」前端"}]}`, "1 个问题", true},
 		{"mapped", "ALIAS@example.com", "ou_author", "success", `{"status":"complete","comments":[{},{}]}`, "2 个问题", true},
 		{"directory", "api@example.com", "ou_api", "success", `{"status":"complete","summary":{"files_reviewed":1,"comments":0}}`, "可以合入代码", true},
 		{"unknown", "other@example.com", "ou_author", "success", `{"status":"complete","summary":{"files_reviewed":0,"comments":0}}`, "人工核对", false},
@@ -90,7 +94,7 @@ func TestAuthorNotification(t *testing.T) {
 						t.Fatal("unexpected directory request")
 					}
 				case "/open-apis/im/v1/chats/oc_team/members":
-					raw = fmt.Sprintf(`{"code":0,"data":{"items":[{"member_id":%q}]}}`, tc.member)
+					raw = fmt.Sprintf(`{"code":0,"data":{"items":[{"member_id":%q},{"member_id":"ou_arch"}]}}`, tc.member)
 				case "/open-apis/im/v1/messages", "/open-apis/im/v1/messages/om_root/reply":
 					sent++
 					var m struct{ Content string }
@@ -104,6 +108,10 @@ func TestAuthorNotification(t *testing.T) {
 					if !strings.Contains(msg.Text, tc.expect) || strings.Contains(msg.Text, "@example") || strings.Contains(msg.Text, "可以合入代码") != (tc.name == "directory") {
 						t.Fatal(msg.Text)
 					}
+					wantArch := tc.name == "architecture" && sent == 2
+					if strings.Contains(msg.Text, "ou_arch") != wantArch || strings.Contains(msg.Text, "2 条服务端架构问题") != wantArch || strings.Contains(msg.Text, "sensitive text") {
+						t.Fatal("wrong architecture notification", msg.Text)
+					}
 					if strings.Contains(msg.Text, "<at ") != (sent == 2) || sent == 2 && !strings.Contains(msg.Text, tc.member) {
 						t.Fatal("wrong mention", msg.Text)
 					}
@@ -113,7 +121,11 @@ func TestAuthorNotification(t *testing.T) {
 				}
 				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(raw))}, nil
 			})
-			err = (&Engine{store: st}).notify(id, nil)
+			var published ocr.Result
+			if err := json.Unmarshal([]byte(tc.raw), &published); err != nil {
+				t.Fatal(err)
+			}
+			err = (&Engine{store: st}).notify(id, nil, &published)
 			if tc.mention && (sent != 2 || err != nil) || !tc.mention && (sent != 1 || err == nil) {
 				t.Fatalf("sent=%d err=%v", sent, err)
 			}
