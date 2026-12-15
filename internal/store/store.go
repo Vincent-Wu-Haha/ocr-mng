@@ -34,6 +34,7 @@ type GitHost struct {
 }
 
 type Repo struct {
+	InitialPoll            string // create only, applies to @auto repositories
 	ID                     int64
 	GitHostID              int64
 	Owner                  string
@@ -68,6 +69,11 @@ type PRSnapshot struct {
 	HasTriggerLabel bool
 	UpdatedAt       time.Time
 }
+
+const (
+	RunSkipped    = "skipped"
+	RunSuperseded = "superseded"
+)
 
 type ReviewRun struct {
 	ID              int64
@@ -194,6 +200,7 @@ func (s *Store) ensureDefaults(ctx context.Context) error {
 
 func (s *Store) migrate(ctx context.Context) error {
 	for _, stmt := range []string{
+		`ALTER TABLE review_runs ADD COLUMN is_backfill INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE repos ADD COLUMN review_language TEXT`,
 		`ALTER TABLE repos ADD COLUMN approve_on_zero_findings INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE repos ADD COLUMN llm_rotation TEXT`,
@@ -216,7 +223,7 @@ func (s *Store) migrate(ctx context.Context) error {
 			return fmt.Errorf("migration %q: %w", stmt, err)
 		}
 	}
-	return nil
+	return s.migrateRunStatuses(ctx)
 }
 
 func (s *Store) GetGlobalSettings(ctx context.Context) (GlobalSettings, error) {
@@ -423,6 +430,11 @@ func (s *Store) CreateRepo(ctx context.Context, r Repo, pat string) (int64, erro
 	if err != nil {
 		return 0, err
 	}
+	if r.TriggerLabel == AutoTrigger && r.InitialPoll != "" {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO initial_polls(repo_id,include_existing) VALUES(?,?)`, id, r.InitialPoll == InitialInclude); err != nil {
+			return 0, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
@@ -619,11 +631,7 @@ func (s *Store) UpdateReviewRun(ctx context.Context, run ReviewRun) error {
 }
 
 func (s *Store) ListReviewRuns(ctx context.Context, repoID int64, limit int) ([]ReviewRun, error) {
-	q := `SELECT rr.id, rr.repo_id, rr.pr_number, rr.head_sha, rr.base_ref, rr.status, rr.trigger_kind, rr.error_message,
-		rr.comment_url, rr.ocr_output_path, rr.llm_provider_name, rr.llm_model_name, rr.started_at, rr.finished_at, rr.created_at,
-		r.owner, r.name
-		FROM review_runs rr
-		LEFT JOIN repos r ON r.id = rr.repo_id`
+	q := reviewRunListSelect
 	var rows *sql.Rows
 	var err error
 	if repoID > 0 {
@@ -641,12 +649,7 @@ func (s *Store) ListReviewRuns(ctx context.Context, repoID int64, limit int) ([]
 }
 
 func (s *Store) GetReviewRun(ctx context.Context, id int64) (ReviewRun, error) {
-	row := s.db.QueryRowContext(ctx, `
-		SELECT rr.id, rr.repo_id, rr.pr_number, rr.head_sha, rr.base_ref, rr.status, rr.trigger_kind, rr.error_message,
-			rr.comment_url, rr.ocr_output_path, rr.llm_provider_name, rr.llm_model_name, rr.started_at, rr.finished_at, rr.created_at,
-			r.owner, r.name
-		FROM review_runs rr
-		LEFT JOIN repos r ON r.id = rr.repo_id
+	row := s.db.QueryRowContext(ctx, reviewRunListSelect+`
 		WHERE rr.id=?`, id)
 	return scanReviewRun(row)
 }
@@ -753,43 +756,32 @@ func (s *Store) ClaimNextPendingReviewRun(ctx context.Context) (ReviewRun, bool,
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	row := tx.QueryRowContext(ctx, `
-		SELECT rr.id, rr.repo_id, rr.pr_number, rr.head_sha, rr.base_ref, rr.status, rr.trigger_kind, rr.error_message,
-			rr.comment_url, rr.ocr_output_path, rr.llm_provider_name, rr.llm_model_name, rr.started_at, rr.finished_at, rr.created_at,
-			r.owner, r.name
-		FROM review_runs rr
-		LEFT JOIN repos r ON r.id = rr.repo_id
-		WHERE rr.status='pending'
-		  AND rr.repo_id NOT IN (SELECT repo_id FROM review_runs WHERE status='running')
-		ORDER BY rr.created_at ASC, rr.id ASC
-		LIMIT 1`)
-	run, err := scanReviewRun(row)
+	// Acquire the write lock before selecting a candidate. A concurrent
+	// poll must not invalidate a deferred read transaction during promotion.
+	var id int64
+	err = tx.QueryRowContext(ctx, `UPDATE review_runs SET status='running',started_at=?
+ WHERE id=(
+     SELECT rr.id FROM review_runs rr
+     WHERE rr.status='pending'
+       AND rr.repo_id NOT IN (SELECT repo_id FROM review_runs WHERE status='running')
+       AND (rr.is_backfill=0 OR NOT EXISTS (
+           SELECT 1 FROM review_runs WHERE status='running' AND is_backfill=1))
+     ORDER BY rr.is_backfill, rr.created_at ASC, rr.id ASC
+     LIMIT 1
+ ) RETURNING id`, time.Now().UTC().Format(time.RFC3339)).Scan(&id)
 	if err == sql.ErrNoRows {
 		return ReviewRun{}, false, nil
 	}
 	if err != nil {
 		return ReviewRun{}, false, err
 	}
-	now := time.Now().UTC()
-	started := now.Format(time.RFC3339)
-	res, err := tx.ExecContext(ctx, `
-		UPDATE review_runs SET status='running', started_at=?
-		WHERE id=? AND status='pending'`, started, run.ID)
+	run, err := scanReviewRun(tx.QueryRowContext(ctx, reviewRunListSelect+` WHERE rr.id=?`, id))
 	if err != nil {
 		return ReviewRun{}, false, err
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return ReviewRun{}, false, err
-	}
-	if n == 0 {
-		return ReviewRun{}, false, nil
 	}
 	if err := tx.Commit(); err != nil {
 		return ReviewRun{}, false, err
 	}
-	run.Status = "running"
-	run.StartedAt = &now
 	return run, true, nil
 }
 
@@ -807,7 +799,7 @@ func (s *Store) FailInterruptedReviewRuns(ctx context.Context, reason string) (i
 
 func (s *Store) PurgeOldReviewRuns(ctx context.Context, retentionDays int) (int64, error) {
 	cutoff := time.Now().UTC().AddDate(0, 0, -retentionDays).Format(time.RFC3339)
-	res, err := s.db.ExecContext(ctx, `DELETE FROM review_runs WHERE created_at < ?`, cutoff)
+	res, err := s.db.ExecContext(ctx, `DELETE FROM review_runs WHERE status IN ('failed','success','skipped','superseded') AND created_at < ?`, cutoff)
 	if err != nil {
 		return 0, err
 	}
@@ -881,12 +873,7 @@ func (s *Store) ListFailedReviewRunsSince(ctx context.Context, since time.Time, 
 	if limit <= 0 {
 		limit = 10
 	}
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT rr.id, rr.repo_id, rr.pr_number, rr.head_sha, rr.base_ref, rr.status, rr.trigger_kind, rr.error_message,
-			rr.comment_url, rr.ocr_output_path, rr.llm_provider_name, rr.llm_model_name, rr.started_at, rr.finished_at, rr.created_at,
-			r.owner, r.name
-		FROM review_runs rr
-		LEFT JOIN repos r ON r.id = rr.repo_id
+	rows, err := s.db.QueryContext(ctx, reviewRunListSelect+`
 		WHERE rr.status='failed' AND COALESCE(rr.finished_at, rr.created_at) >= ?
 		ORDER BY rr.id DESC
 		LIMIT ?`, since.UTC().Format(time.RFC3339), limit)
@@ -901,12 +888,7 @@ func (s *Store) ListFailedReviewRuns(ctx context.Context, limit int) ([]ReviewRu
 	if limit <= 0 {
 		limit = 10
 	}
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT rr.id, rr.repo_id, rr.pr_number, rr.head_sha, rr.base_ref, rr.status, rr.trigger_kind, rr.error_message,
-			rr.comment_url, rr.ocr_output_path, rr.llm_provider_name, rr.llm_model_name, rr.started_at, rr.finished_at, rr.created_at,
-			r.owner, r.name
-		FROM review_runs rr
-		LEFT JOIN repos r ON r.id = rr.repo_id
+	rows, err := s.db.QueryContext(ctx, reviewRunListSelect+`
 		WHERE rr.status='failed'
 		ORDER BY rr.id DESC
 		LIMIT ?`, limit)

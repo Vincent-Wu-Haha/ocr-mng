@@ -50,7 +50,7 @@ By default the WebUI is at `http://localhost:8088` (port `:8080` inside the cont
 | `RM_LISTEN_ADDR` | No | Listen address (default `:8080`) |
 | `RM_DATA_DIR` | No | Data directory for SQLite, mirrors, etc. (default `/data`) |
 | `RM_OCR_BINARY` | No | OCR executable name (default `ocr`) |
-| `RM_TIMEZONE` | No | IANA timezone for WebUI timestamps (default `Asia/Tokyo`) |
+| `RM_TIMEZONE` | No | IANA timezone for WebUI timestamps (default `Asia/Shanghai`) |
 
 See also [`.env.example`](.env.example).
 

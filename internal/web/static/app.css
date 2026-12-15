@@ -769,3 +769,41 @@ dialog.repo-delete-dialog[open] {
   align-items: center;
   gap: calc(4 / 16 * 1rem);
 }
+
+.rm-pull-filters label {
+  display: grid;
+  gap: .375rem;
+  font-weight: 600;
+  max-width: 100%;
+}
+.rm-pull-filters select {
+  min-height: 2.75rem;
+  padding: .5rem;
+  border: 1px solid currentColor;
+  background: white;
+  border-radius: .375rem;
+  font: inherit;
+  font-weight: 400;
+  max-width: min(15rem, 100%);
+}
+.rm-pulls small { display: block; color: #555; }
+.rm-pulls input { width: 1.125rem; height: 1.125rem; vertical-align: middle; margin-right: .35rem; }
+.rm-pulls td:first-child { overflow-wrap: anywhere; max-width: 30rem; }
+.rm-pulls td:not(:first-child) { white-space: nowrap; }
+.rm-pulls .rm-stack-main div { margin-top: .25rem; line-height: 1.45; }
+@media (max-width: 47.99rem) {
+  .rm-pulls td:not(:first-child) { white-space: normal; }
+  .rm-pulls td:first-child { max-width: 100%; }
+  .rm-pull-filters { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .rm-pull-filters label:nth-child(-n+2) { grid-column: 1 / -1; }
+  .rm-pull-filters select { width: 100%; max-width: 100%; min-width: 0; }
+  .dads-table.rm-pulls .dads-table__table tbody tr {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: .5rem;
+  }
+  .dads-table.rm-pulls .dads-table__table tbody td.rm-stack-status { align-self: flex-start; }
+  .rm-pulls .dads-chip-label { white-space: normal; }
+  .rm-pulls small { display: inline; margin-left: .75rem; }
+}

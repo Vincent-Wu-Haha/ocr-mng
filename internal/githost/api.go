@@ -3,10 +3,13 @@ package githost
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/mail"
 	"net/url"
 	"strings"
 	"time"
@@ -14,13 +17,20 @@ import (
 
 var httpClient = &http.Client{Timeout: 60 * time.Second}
 
+var (
+	ErrPullMerged = errors.New("pull request merged")
+	ErrPullClosed = errors.New("pull request closed")
+)
+
 type PullRequest struct {
-	Number  int
-	Title   string
-	Body    string
-	BaseRef string
-	HeadSHA string
-	Labels  []string
+	Draft     bool
+	UpdatedAt time.Time
+	Number    int
+	Title     string
+	Body      string
+	BaseRef   string
+	HeadSHA   string
+	Labels    []string
 }
 
 type ReviewComment struct {
@@ -107,10 +117,12 @@ func (c *Client) listOpenPage(ctx context.Context, pat, owner, repo string, page
 		return nil, err
 	}
 	var raw []struct {
-		Number int    `json:"number"`
-		Title  string `json:"title"`
-		Body   string `json:"body"`
-		Base   struct {
+		Draft     bool      `json:"draft"`
+		UpdatedAt time.Time `json:"updated_at"`
+		Number    int       `json:"number"`
+		Title     string    `json:"title"`
+		Body      string    `json:"body"`
+		Base      struct {
 			Ref string `json:"ref"`
 		} `json:"base"`
 		Head struct {
@@ -130,12 +142,14 @@ func (c *Client) listOpenPage(ctx context.Context, pat, owner, repo string, page
 			labels = append(labels, l.Name)
 		}
 		out = append(out, PullRequest{
-			Number:  pr.Number,
-			Title:   pr.Title,
-			Body:    pr.Body,
-			BaseRef: pr.Base.Ref,
-			HeadSHA: pr.Head.SHA,
-			Labels:  labels,
+			Number:    pr.Number,
+			Draft:     pr.Draft,
+			UpdatedAt: pr.UpdatedAt,
+			Title:     pr.Title,
+			Body:      pr.Body,
+			BaseRef:   pr.Base.Ref,
+			HeadSHA:   pr.Head.SHA,
+			Labels:    labels,
 		})
 	}
 	return out, nil
@@ -148,6 +162,7 @@ func (c *Client) GetPullRequest(ctx context.Context, pat, owner, repo string, pr
 		return PullRequest{}, err
 	}
 	var raw struct {
+		Merged bool   `json:"merged"`
 		State  string `json:"state"`
 		Number int    `json:"number"`
 		Title  string `json:"title"`
@@ -165,8 +180,13 @@ func (c *Client) GetPullRequest(ctx context.Context, pat, owner, repo string, pr
 	if err := json.Unmarshal(body, &raw); err != nil {
 		return PullRequest{}, err
 	}
-	if raw.State != "open" {
-		return PullRequest{}, fmt.Errorf("pull request not open: #%d", prNumber)
+	switch {
+	case raw.Merged || raw.State == "merged":
+		return PullRequest{}, fmt.Errorf("%w: #%d", ErrPullMerged, prNumber)
+	case raw.State == "closed":
+		return PullRequest{}, fmt.Errorf("%w: #%d", ErrPullClosed, prNumber)
+	case raw.State != "open" || strings.TrimSpace(raw.Head.SHA) == "":
+		return PullRequest{}, fmt.Errorf("invalid pull request state or missing head: #%d", prNumber)
 	}
 	labels := make([]string, 0, len(raw.Labels))
 	for _, l := range raw.Labels {
@@ -304,7 +324,38 @@ func (c *Client) do(ctx context.Context, pat, method, url string, payload any) (
 	defer func() { _ = resp.Body.Close() }()
 	respBody, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode >= 300 {
-		return nil, &httpError{resp.StatusCode, fmt.Errorf("git host API %s %s: %s", method, url, strings.TrimSpace(string(respBody)))}
+		return nil, &httpError{resp.StatusCode, fmt.Errorf("git host API HTTP %d %s %s: %s", resp.StatusCode, method, url, strings.TrimSpace(string(respBody)))}
 	}
 	return respBody, nil
+}
+
+// CommitAuthorEmail resolves the exact reviewed revision, even after a new push.
+func (c *Client) CommitAuthorEmail(ctx context.Context, pat, owner, repo, sha string) (string, error) {
+	if len(sha) != 40 && len(sha) != 64 {
+		return "", fmt.Errorf("missing full commit SHA")
+	}
+	if _, err := hex.DecodeString(sha); err != nil {
+		return "", fmt.Errorf("invalid commit SHA")
+	}
+	path := "commits/"
+	if c.kind == "gitea" {
+		path = "git/commits/"
+	}
+	endpoint := fmt.Sprintf("%s/repos/%s/%s/%s%s?stat=false&files=false", c.apiBase, url.PathEscape(owner), url.PathEscape(repo), path, sha)
+	body, err := c.do(ctx, pat, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return "", fmt.Errorf("commit lookup failed")
+	}
+	var commit struct {
+		SHA    string
+		Commit struct{ Author struct{ Email string } }
+	}
+	if json.Unmarshal(body, &commit) != nil || !strings.EqualFold(commit.SHA, sha) {
+		return "", fmt.Errorf("commit identity mismatch")
+	}
+	email := strings.ToLower(strings.TrimSpace(commit.Commit.Author.Email))
+	if addr, err := mail.ParseAddress(email); err != nil || addr.Address != email {
+		return "", fmt.Errorf("invalid author email")
+	}
+	return email, nil
 }

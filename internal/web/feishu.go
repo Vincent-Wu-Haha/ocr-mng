@@ -29,7 +29,7 @@ func (s *Server) saveFeishu(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if existing.Route != nil && r.FormValue("replace_route") != "on" {
-		http.Error(w, "请确认用普通机器人替换当前话题配置", 409)
+		http.Error(w, "请确认用普通机器人替换当前话题配置", http.StatusConflict)
 		return
 	}
 	cfg := store.FeishuHook{URL: strings.TrimSpace(r.FormValue("webhook")), Secret: strings.TrimSpace(r.FormValue("signing_secret"))}
@@ -82,7 +82,7 @@ func (s *Server) feishuPage(w http.ResponseWriter, r *http.Request) {
 	for _, repo := range repos {
 		cfg := hooks[repo.ID]
 		row := routeRow{ID: repo.ID, Name: repo.Owner + "/" + repo.Name, Host: repo.HostName, Legacy: cfg.URL != "", Saved: cfg.Route != nil,
-			Route: feishu.Route{Thread: true, OnSuccess: true, OnFailure: true, Message: feishu.DefaultMessage, Reply: feishu.DefaultReply}}
+			Route: feishu.Route{ByAuthor: true, Thread: true, OnSuccess: true, OnFailure: true, Message: feishu.DefaultMessage, Reply: feishu.DefaultReply}}
 		if cfg.Route != nil {
 			row.Route = *cfg.Route
 			if row.Route.AppID != "" && row.Route.AppID != app.ID {
@@ -121,7 +121,7 @@ func (s *Server) feishuOptions(w http.ResponseWriter, r *http.Request) {
 	}
 	choices, err := app.List(ctx, r.URL.Query().Get("chat"))
 	if err != nil {
-		http.Error(w, err.Error(), 502)
+		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -138,8 +138,11 @@ func (s *Server) feishuApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if prev.ID != "" && app.ID != prev.ID && r.PostFormValue("replace") != "on" {
-		http.Error(w, "更换应用会暂停原应用的通知，请确认更换", 409)
+		http.Error(w, "更换应用会暂停原应用的通知，请确认更换", http.StatusConflict)
 		return
+	}
+	if app.ID == prev.ID {
+		app.AuthorIDs = prev.AuthorIDs
 	}
 	if err := app.Verify(ctx); err != nil {
 		http.Error(w, err.Error(), 400)
@@ -177,7 +180,7 @@ func (s *Server) feishuRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if value("app_id") != app.ID {
-		http.Error(w, "应用已变更，请刷新后重新配置", 409)
+		http.Error(w, "应用已变更，请刷新后重新配置", http.StatusConflict)
 		return
 	}
 	cfg, err := s.store.Feishu(ctx, id)
@@ -186,10 +189,13 @@ func (s *Server) feishuRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if cfg.URL != "" && !on("replace_hook") {
-		http.Error(w, "请确认替换普通群机器人", 409)
+		http.Error(w, "请确认替换普通群机器人", http.StatusConflict)
 		return
 	}
-	route := feishu.Route{AppID: app.ID, ChatID: value("chat"), MemberID: value("member"), Enabled: on("enabled"), Thread: on("thread"), OnSuccess: on("success"), OnFailure: on("failure"), Message: value("message"), Reply: value("reply")}
+	route := feishu.Route{AppID: app.ID, ChatID: value("chat"), MemberID: value("member"), ByAuthor: on("by_author"), Enabled: on("enabled"), Thread: on("thread"), OnSuccess: on("success"), OnFailure: on("failure"), Message: value("message"), Reply: value("reply")}
+	if route.ByAuthor {
+		route.MemberID = ""
+	}
 	if err := route.Validate(); err != nil {
 		http.Error(w, err.Error(), 400)
 		return

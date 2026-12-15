@@ -40,6 +40,12 @@ docker compose up -d --build
 3. 添加仓库，填入 Repo PAT。该身份需能读取 PR、克隆仓库并发布 PR 总结评论。建议先用测试仓库验证。自动模式会把代码变更和相关上下文发给你选择的模型服务。
 4. 可选接入飞书。打开 **飞书通知**，按仓库选择接收群、触发条件和提醒对象。
 
+## 管理页面时区
+
+`RM_TIMEZONE` 控制审查详情和列表悬浮时间的显示。默认使用北京时间（`Asia/Shanghai`）。可在服务环境变量中指定 IANA 时区名，例如 `Europe/London` 或 `UTC`。留空或填写无效值时使用默认时区，无效值会写入警告日志。
+
+修改后重启管理服务。使用 Docker Compose 时，修改 `.env` 后运行 `docker compose up -d`。历史记录按新时区显示，数据库仍以 UTC 保存时间。
+
 ## 飞书话题通知
 
 1. 在[飞书开放平台](https://open.feishu.cn/app)创建企业自建应用，开启机器人能力。为应用申请[发消息](https://open.feishu.cn/document/server-docs/im-v1/message/create)、[读取机器人所在群列表](https://open.feishu.cn/document/server-docs/group/chat/list)和[读取群成员](https://open.feishu.cn/document/server-docs/group/chat-member/get)的权限。发布应用，将机器人加入目标群。

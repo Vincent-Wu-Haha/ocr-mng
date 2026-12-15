@@ -112,6 +112,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /repos/{id}/runs", s.auth(s.repoRuns))
 	mux.HandleFunc("POST /repos/{id}/review", s.auth(s.repoManualReview))
 	mux.HandleFunc("POST /repos/{id}/delete", s.auth(s.repoDelete))
+	mux.HandleFunc("GET /pulls", s.auth(s.openPulls))
+	mux.HandleFunc("POST /pulls/preview", s.auth(s.openPulls))
+	mux.HandleFunc("POST /pulls/backfill", s.auth(s.openPulls))
 	mux.HandleFunc("GET /runs", s.auth(s.runsList))
 	mux.HandleFunc("GET /runs/{id}", s.auth(s.runDetail))
 	mux.HandleFunc("GET /settings", s.auth(s.settingsForm))
@@ -280,6 +283,10 @@ func (s *Server) repoCreate(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.renderRepoForm(w, r, store.RepoView{Repo: repo}, hosts, nil, s.formErr(r, err), repoURL, "/repos", "page.new_repo", false)
 		return
+	}
+	repo.InitialPoll = store.InitialSkip
+	if r.PostFormValue("initial_poll") == store.InitialInclude {
+		repo.InitialPoll = store.InitialInclude
 	}
 	if _, err := s.store.CreateRepo(r.Context(), repo, pat); err != nil {
 		s.renderRepoForm(w, r, store.RepoView{Repo: repo}, hosts, nil, err.Error(), repoURL, "/repos", "page.new_repo", false)
@@ -565,6 +572,9 @@ func (s *Server) settingsSave(w http.ResponseWriter, r *http.Request) {
 	if err := s.store.SaveGlobalSettings(r.Context(), gs); err != nil {
 		http.Error(w, err.Error(), 500)
 		return
+	}
+	if s.engine != nil {
+		s.engine.Dispatch(r.Context())
 	}
 	http.Redirect(w, r, "/settings?flash=saved", http.StatusSeeOther)
 }

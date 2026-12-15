@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jo3qma/ocr-mng/internal/feishu"
+	"github.com/jo3qma/ocr-mng/internal/githost"
 	"github.com/jo3qma/ocr-mng/internal/ocr"
 	"github.com/jo3qma/ocr-mng/internal/store"
 )
@@ -20,20 +21,51 @@ func expandMessage(run store.ReviewRun, host store.GitHost) *strings.Replacer {
 		route = "pull"
 	}
 	link := fmt.Sprintf("%s/%s/%s/%s/%d", strings.TrimRight(host.WebBaseURL, "/"), url.PathEscape(run.RepoOwner), url.PathEscape(run.RepoName), route, run.PRNumber)
+	var reason, resultText string
+	if run.Status == "failed" {
+		message := run.ErrorMessage
+		// For partial reviews the CLI often puts the actual cause only in JSON.
+		if run.OCROutputPath != "" && (strings.HasPrefix(message, "incomplete automatic review") || strings.HasPrefix(message, "ocr review")) {
+			var result ocr.Result
+			if data, err := os.ReadFile(run.OCROutputPath); err == nil && json.Unmarshal(data, &result) == nil {
+				var detail strings.Builder
+				detail.WriteString(message)
+				detail.WriteString("\n" + result.Message)
+				for _, warning := range result.Warnings.Actionable() {
+					detail.WriteString("\n" + warning.Message)
+				}
+				message = detail.String()
+			}
+		}
+		reason = failureReason(message)
+		resultText = fmt.Sprintf("审查失败，%s（运行 #%d）。", reason, run.ID)
+	}
 	state, count, summary := "审查失败", "—", ""
 	if run.Status == "success" {
 		state = "审查完成"
+		resultText = "审查完成，但结果不完整，请人工核对。"
 		var result ocr.Result
 		if data, err := os.ReadFile(run.OCROutputPath); err == nil && json.Unmarshal(data, &result) == nil {
 			count = fmt.Sprint(len(result.Comments))
 			summary = fmt.Sprintf("，发现 %d 个问题", len(result.Comments))
+			switch {
+			case len(result.Comments) > 0:
+				resultText = fmt.Sprintf("AI 审查提示 %d 个问题，请核实。", len(result.Comments))
+			case result.Status == "complete" && IsCleanZeroFinding(result) &&
+				result.Summary.FilesReviewed != nil && *result.Summary.FilesReviewed > 0 &&
+				result.Summary.Comments != nil && *result.Summary.Comments == 0 &&
+				(result.Summary.BudgetExceeded == nil || !*result.Summary.BudgetExceeded):
+				resultText = "本次 AI 审查未发现问题，可以合入代码。"
+			default:
+				count, summary = "—", "，请人工核对审查范围"
+			}
 		}
 	}
-	return strings.NewReplacer("{repo}", run.RepoDisplay(), "{pr}", fmt.Sprint(run.PRNumber), "{status}", state, "{link}", link, "{count}", count, "{summary}", summary)
+	return strings.NewReplacer("{result}", resultText, "{reason}", reason, "{run}", fmt.Sprint(run.ID), "{repo}", run.RepoDisplay(), "{pr}", fmt.Sprint(run.PRNumber), "{status}", state, "{link}", link, "{count}", count, "{summary}", summary)
 }
 
 func notificationText(run store.ReviewRun, host store.GitHost) string {
-	return expandMessage(run, host).Replace("Open Code Review · {repo} #{pr}\n{status}{summary}\n{link}")
+	return expandMessage(run, host).Replace("Open Code Review · {repo} #{pr}\n{result}\n{link}")
 }
 
 func (e *Engine) notify(runID int64) error {
@@ -66,8 +98,21 @@ func (e *Engine) notify(runID int64) error {
 		if err != nil {
 			return err
 		}
+		var email string
+		if r.ByAuthor {
+			if pat, err := e.store.RepoPAT(ctx, repo.ID); err == nil {
+				lookup, cancel := context.WithTimeout(ctx, 5*time.Second)
+				client := githost.New(host.Kind, host.APIBaseURL, host.WebBaseURL)
+				email, _ = client.CommitAuthorEmail(lookup, pat, repo.Owner, repo.Name, run.HeadSHA)
+				cancel()
+			}
+		}
 		vars := expandMessage(run, host)
-		return app.Deliver(ctx, *r, vars.Replace(r.Message), vars.Replace(r.Reply), fmt.Sprintf("%d-%d-%s", run.RepoID, run.ID, run.HeadSHA))
+		message := r.Message
+		if run.Status == "failed" && !strings.Contains(message, "{result}") && !strings.Contains(message, "{reason}") {
+			message += "\n{reason}（运行 #{run}）"
+		}
+		return app.Deliver(ctx, *r, vars.Replace(message), vars.Replace(r.Reply), fmt.Sprintf("%d-%d-%s", run.RepoID, run.ID, run.HeadSHA), email)
 	}
 	return feishu.Send(ctx, hook.URL, hook.Secret, notificationText(run, host))
 }
