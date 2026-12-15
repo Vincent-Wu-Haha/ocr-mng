@@ -51,9 +51,10 @@ func (s *Store) QueueRevision(ctx context.Context, repo int64, pr int, head, bas
 	res, err := tx.ExecContext(ctx, `INSERT INTO review_runs(repo_id,pr_number,head_sha,base_ref,status,trigger_kind,created_at)
  SELECT ?,?,?,?,'pending','label',?
  WHERE EXISTS (SELECT 1 FROM repos WHERE id=? AND enabled=1 AND trigger_label=?)
+ AND NOT EXISTS (SELECT 1 FROM review_exclusions WHERE repo_id=? AND pr_number=?)
  AND NOT EXISTS (SELECT 1 FROM review_runs WHERE repo_id=? AND pr_number=? AND status IN ('pending','running'))
  AND NOT EXISTS (SELECT 1 FROM auto_review_state WHERE repo_id=? AND pr_number=? AND last_attempt=?)`,
-		repo, pr, head, base, time.Now().UTC().Format(time.RFC3339), repo, AutoTrigger, repo, pr, repo, pr, head)
+		repo, pr, head, base, time.Now().UTC().Format(time.RFC3339), repo, AutoTrigger, repo, pr, repo, pr, repo, pr, head)
 	if err != nil {
 		return false, err
 	}
