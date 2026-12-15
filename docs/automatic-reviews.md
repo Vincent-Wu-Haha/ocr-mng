@@ -12,7 +12,15 @@ Build from the `main` branch on Linux amd64. Copy `.env.example` to `.env`, repl
 
 The service stores the last attempted head separately from the successful diff base. Failed revisions require a manual retry or another push. Polling coalesces rapid changes. A non-descendant head falls back to a full review. The manager rechecks the current head before commenting, suppresses exact repeat findings and never approves in automatic mode. Notification delivery is best effort. Run one manager per SQLite database.
 
+## Timeouts and rate limits
+
+The Docker image builds OCR v1.14.12 from a pinned commit. For standalone Linux deployments, run `GOOS=linux GOARCH=amd64 scripts/build-ocr-no-retry.sh bin/ocr` and point the manager or its wrapper at that binary. The stock CLI has its own SDK retries. Rebuild and run `python3 scripts/test-ocr-no-retry.py bin/ocr` on the target platform when upgrading. This test reviews a tiny temporary repository against a loopback endpoint with dummy credentials.
+
+Network timeouts and HTTP 408, 429 and 504 end that model request immediately. Other transient errors retain the SDK policy. Independent file groups can still run. A failed automatic review does not requeue on the next poll for the same head.
+
 ## Skips and failure alerts
+
+To exclude an entire PR, check that it has no pending or running reviews and stop the manager. Back up SQLite, verify the repository ID against its host, owner and name, then insert its `(repo_id, pr_number)` into `review_exclusions` before restarting. This blocks new automatic, label, backfill and manual reviews across pushes and reopens. Open PRs shows **Skipped** and keeps historical runs intact. Remove that row to allow scheduling again. A new head may queue immediately after removal.
 
 Merged and closed PRs end as **Skipped**. A queued automatic review overtaken by a push or a review whose head or target branch changed before publication ends as **Superseded**. Neither outcome sends a Feishu message or advances the successful diff base. The next poll can queue a new head. Previous run history is preserved.
 

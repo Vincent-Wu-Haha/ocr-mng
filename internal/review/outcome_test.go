@@ -83,6 +83,7 @@ func TestFailureTextDoesNotForwardRawLogs(t *testing.T) {
 		{"fetch PR: git host API HTTP 403 GET https://private", "权限不足（HTTP 403）"},
 		{"ocr review: 429 Too Many Requests (status code: 429)", "HTTP 429"},
 		{"ocr review: context deadline exceeded", "请求超时"},
+		{"ocr review: HTTP 408", "请求超时（HTTP 408）"},
 		{"mirror fetch: connection refused", "更新仓库镜像时连接被拒绝"},
 		{"llm: llm rotation set is empty", "尚未配置审查模型"},
 		{"ocr review: budget exceeded", "超出审查预算"},

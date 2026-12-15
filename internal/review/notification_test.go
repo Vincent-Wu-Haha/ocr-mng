@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 
@@ -96,5 +97,17 @@ func TestNotifyPerRepository(t *testing.T) {
 				t.Fatalf("calls %d expected %d", calls, want)
 			}
 		}
+	}
+}
+
+func TestFailurePrefersOCRWarningsToToolTrace(t *testing.T) {
+	path := t.TempDir() + "/result.json"
+	if err := os.WriteFile(path, []byte(`{"status":"partial","message":"Review partially complete","warnings":[{"message":"round 2: LLM completion failed: Rate limit reached for private model"}]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	run := store.ReviewRun{ID: 44, Status: "failed", OCROutputPath: path, ErrorMessage: "ocr review: [ocr] code_search search_text=receiveTimeout\nError: review incomplete"}
+	text := notificationText(run, store.GitHost{})
+	if !strings.Contains(text, "限流") || strings.Contains(text, "超时") || strings.Contains(text, "private") {
+		t.Fatal(text)
 	}
 }

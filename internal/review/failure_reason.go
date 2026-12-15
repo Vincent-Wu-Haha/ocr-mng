@@ -29,7 +29,7 @@ func failureReason(message string) string {
 	if match := httpStatus.FindStringSubmatch(msg); match != nil {
 		detail := map[string]string{
 			"400": "请求参数有误", "401": "身份验证失败", "403": "权限不足",
-			"404": "找不到资源", "429": "请求受限或配额不足",
+			"404": "找不到资源", "408": "请求超时", "429": "请求受限或配额不足",
 			"502": "网关错误", "503": "服务暂不可用", "504": "网关超时",
 		}[match[1]]
 		if detail == "" {

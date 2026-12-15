@@ -29,12 +29,14 @@ func expandMessage(run store.ReviewRun, host store.GitHost) *strings.Replacer {
 			var result ocr.Result
 			if data, err := os.ReadFile(run.OCROutputPath); err == nil && json.Unmarshal(data, &result) == nil {
 				var detail strings.Builder
-				detail.WriteString(message)
-				detail.WriteString("\n" + result.Message)
+				// CLI stderr includes tool arguments and source text. Prefer the structured failure.
+				detail.WriteString(result.Message)
 				for _, warning := range result.Warnings.Actionable() {
 					detail.WriteString("\n" + warning.Message)
 				}
-				message = detail.String()
+				if cause := strings.TrimSpace(detail.String()); cause != "" && message != "ocr review: budget exceeded" {
+					message = "ocr review: " + cause
+				}
 			}
 		}
 		reason = failureReason(message)

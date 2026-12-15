@@ -732,9 +732,11 @@ func (s *Store) CreatePendingReviewRunIfAbsent(ctx context.Context, run ReviewRu
 		WHERE NOT EXISTS (
 			SELECT 1 FROM review_runs
 			WHERE repo_id=? AND pr_number=? AND status IN ('pending', 'running')
+		) AND NOT EXISTS (
+			SELECT 1 FROM review_exclusions WHERE repo_id=? AND pr_number=?
 		)`,
 		run.RepoID, run.PRNumber, run.HeadSHA, run.BaseRef, run.TriggerKind, now,
-		run.RepoID, run.PRNumber)
+		run.RepoID, run.PRNumber, run.RepoID, run.PRNumber)
 	if err != nil {
 		return 0, false, err
 	}
@@ -743,6 +745,15 @@ func (s *Store) CreatePendingReviewRunIfAbsent(ctx context.Context, run ReviewRu
 		return 0, false, err
 	}
 	if n == 0 {
+		if run.TriggerKind == "manual" {
+			var excluded bool
+			if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM review_exclusions WHERE repo_id=? AND pr_number=?)`, run.RepoID, run.PRNumber).Scan(&excluded); err != nil {
+				return 0, false, err
+			}
+			if excluded {
+				return 0, false, fmt.Errorf("PR #%d is excluded from review", run.PRNumber)
+			}
+		}
 		return 0, false, nil
 	}
 	id, err := res.LastInsertId()

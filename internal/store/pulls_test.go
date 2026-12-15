@@ -222,3 +222,70 @@ func TestUpgradePreservesExistingRunsAndRecordedHeads(t *testing.T) {
 		t.Fatal(run, ok, err)
 	}
 }
+
+func TestExcludedPullNeverQueues(t *testing.T) {
+	st, repo := pullFixture(t)
+	ctx := t.Context()
+	r := repo("app", InitialInclude)
+	p := samplePull(r, 21)
+	if _, err := st.db.ExecContext(ctx, "INSERT INTO review_exclusions(repo_id,pr_number) VALUES(?,?)", r.ID, p.Number); err != nil {
+		t.Fatal(err)
+	}
+	for _, head := range []string{"first", "second"} {
+		p.Head = head
+		if n, err := st.SyncOpenPulls(ctx, r, []OpenPull{p}); err != nil || n != 0 {
+			t.Fatal(n, err)
+		}
+		if ok, err := st.QueueRevision(ctx, r.ID, p.Number, head, p.Base); err != nil || ok {
+			t.Fatal("automatic review", ok, err)
+		}
+		if err := st.QueueBackfills(ctx, []Revision{p.Revision}); !errors.Is(err, ErrPullChanged) {
+			t.Fatal("backfill", err)
+		}
+		for _, trigger := range []string{"manual", "label"} {
+			run := ReviewRun{RepoID: r.ID, PRNumber: p.Number, HeadSHA: head, BaseRef: p.Base, TriggerKind: trigger}
+			_, ok, err := st.CreatePendingReviewRunIfAbsent(ctx, run)
+			if ok || (err != nil) != (trigger == "manual") {
+				t.Fatal(trigger, ok, err)
+			}
+		}
+		list, err := st.ListOpenPulls(ctx)
+		if err != nil || len(list) != 1 || list[0].Eligible || list[0].Status != "skipped" {
+			t.Fatal(list, err)
+		}
+		if _, err := st.SyncOpenPulls(ctx, r, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	other := repo("other", InitialInclude)
+	for _, rev := range []Revision{{r.ID, 22, "first", "main"}, {other.ID, 21, "first", "main"}} {
+		if ok, err := st.QueueRevision(ctx, rev.RepoID, rev.Number, rev.Head, rev.Base); err != nil || !ok {
+			t.Fatal(rev, err)
+		}
+	}
+}
+
+func TestTimedOutRevisionDoesNotRequeue(t *testing.T) {
+	st, repo := pullFixture(t)
+	ctx := t.Context()
+	r := repo("app", InitialSkip)
+	if ok, err := st.QueueRevision(ctx, r.ID, 1, "first", "main"); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	run, ok, err := st.ClaimNextPendingReviewRun(ctx)
+	if err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	run.Status, run.ErrorMessage = "failed", "ocr review: context deadline exceeded"
+	if err := st.UpdateReviewRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if ok, err := st.QueueRevision(ctx, r.ID, 1, "first", "main"); err != nil || ok {
+			t.Fatal(ok, err)
+		}
+	}
+	if ok, err := st.QueueRevision(ctx, r.ID, 1, "second", "main"); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+}

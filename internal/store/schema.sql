@@ -139,3 +139,10 @@ CREATE TABLE IF NOT EXISTS open_pulls (
     PRIMARY KEY (repo_id, pr_number)
 );
 CREATE INDEX IF NOT EXISTS idx_review_runs_pull ON review_runs(repo_id,pr_number,id);
+
+-- Operator exclusions apply across pushes, reopens and run retention.
+CREATE TABLE IF NOT EXISTS review_exclusions (
+    repo_id INTEGER NOT NULL REFERENCES repos(id) ON DELETE CASCADE,
+    pr_number INTEGER NOT NULL CHECK (pr_number > 0),
+    PRIMARY KEY (repo_id, pr_number)
+);
