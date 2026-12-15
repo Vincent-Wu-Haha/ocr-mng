@@ -261,17 +261,21 @@ func (c *client) matchRecipients(ctx context.Context, r *Route, email string, id
 	return errors.Join(archErr, authorErr)
 }
 
-func (a App) Deliver(ctx context.Context, r Route, root, reply, runKey, email string) error {
-	r.ArchitectureMemberID = ""
-	return a.deliver(ctx, r, root, reply, runKey, email)
+// Findings counts only the comments actually published in this review.
+type Findings struct {
+	Architecture, Ordinary int
 }
 
-// DeliverArchitecture adds the configured architecture reviewer to the normal notification.
-func (a App) DeliverArchitecture(ctx context.Context, r Route, root, reply, runKey, email string) error {
-	return a.deliver(ctx, r, root, reply, runKey, email)
-}
-
-func (a App) deliver(ctx context.Context, r Route, root, reply, runKey, email string) error {
+func (a App) Deliver(ctx context.Context, r Route, root, reply, runKey, email string, findings Findings) error {
+	if findings.Architecture <= 0 || r.ArchitectureMemberID == "" {
+		findings = Findings{}
+		r.ArchitectureMemberID = ""
+	} else if findings.Ordinary == 0 {
+		// Never redirect an architecture-only alert to the author, even if
+		// the architect has left the group or membership lookup fails.
+		r.ByAuthor = false
+		r.MemberID = ""
+	}
 	if err := r.Validate(); err != nil {
 		return err
 	}
@@ -288,7 +292,7 @@ func (a App) deliver(ctx context.Context, r Route, root, reply, runKey, email st
 		matchErr = c.matchRecipients(matchCtx, &r, email, a.AuthorIDs)
 		cancel()
 	}
-	if err := c.deliver(ctx, r, root, reply, runKey); err != nil {
+	if err := c.deliver(ctx, r, root, reply, runKey, findings); err != nil {
 		return err
 	}
 	if matchErr != nil {
@@ -297,7 +301,7 @@ func (a App) deliver(ctx context.Context, r Route, root, reply, runKey, email st
 	return nil
 }
 
-func (c *client) deliver(ctx context.Context, r Route, root, reply, runKey string) error {
+func (c *client) deliver(ctx context.Context, r Route, root, reply, runKey string, findings Findings) error {
 	var mention string
 	if r.MemberID != "" {
 		label := "负责人"
@@ -306,10 +310,21 @@ func (c *client) deliver(ctx context.Context, r Route, root, reply, runKey strin
 		}
 		mention = `<at user_id="` + r.MemberID + `">` + label + `</at> `
 	}
-	if r.ArchitectureMemberID != "" && r.ArchitectureMemberID != r.MemberID {
-		mention += `<at user_id="` + r.ArchitectureMemberID + `">架构负责人</at> `
-	}
-	if r.Thread {
+	if findings.Architecture > 0 {
+		var lines []string
+		if findings.Ordinary > 0 {
+			lines = append(lines, mention+fmt.Sprintf("有 %d 条普通问题，请核实。", findings.Ordinary))
+		}
+		var architect string
+		if r.ArchitectureMemberID != "" && r.ArchitectureMemberID != r.MemberID {
+			architect = `<at user_id="` + r.ArchitectureMemberID + `">架构负责人</at> `
+		}
+		lines = append(lines, architect+fmt.Sprintf("有 %d 条服务端架构问题，请核实。", findings.Architecture))
+		reply = strings.Join(lines, "\n")
+		if !r.Thread {
+			root += "\n" + reply
+		}
+	} else if r.Thread {
 		reply = mention + reply
 	} else {
 		root = mention + root

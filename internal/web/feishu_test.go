@@ -80,7 +80,8 @@ func TestFeishuRouting(t *testing.T) {
 	if strings.Contains(body, app.Secret) || strings.Contains(body, "private@example.org") || !strings.Contains(body, "oc_one") || !strings.Contains(body, "ou_two") || !strings.Contains(body, "</html>") {
 		t.Fatal("rendered config")
 	}
-	if !strings.Contains(body, "服务端架构问题额外 @") || !strings.Contains(body, `name="architecture_member" value="ou_arch"`) {
+	if !strings.Contains(body, "服务端架构问题 @") || !strings.Contains(body, `name="architecture_member" value="ou_arch"`) ||
+		!strings.Contains(body, "只 @ 架构负责人") || !strings.Contains(body, "有 1 条服务端架构问题，请核实。") {
 		t.Fatal("architecture recipient missing from settings")
 	}
 	send("/repos/"+rid+"/feishu", url.Values{"disconnect": {"on"}}, true, 409)

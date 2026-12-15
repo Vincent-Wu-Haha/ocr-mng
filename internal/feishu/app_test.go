@@ -54,7 +54,7 @@ func TestTopic(t *testing.T) {
 			}
 			return responseJSON(`{"code":0}`)
 		})
-		if err := c.deliver(t.Context(), Route{ChatID: "oc_team", MemberID: "ou_test", Thread: thread}, "result", "follow", "run"); err != nil {
+		if err := c.deliver(t.Context(), Route{ChatID: "oc_team", MemberID: "ou_test", Thread: thread}, "result", "follow", "run", Findings{}); err != nil {
 			t.Fatal(err)
 		}
 		if thread && calls != 2 || !thread && calls != 1 {
@@ -95,7 +95,7 @@ func TestNoReplyOnFailure(t *testing.T) {
 	for _, raw := range []string{`{"code":1,"msg":"private"}`, `{"code":0}`} {
 		calls := 0
 		c := fakeClient(func(req *http.Request) (*http.Response, error) { calls++; return responseJSON(raw) })
-		err := c.deliver(t.Context(), Route{Thread: true}, "result", "follow", "key")
+		err := c.deliver(t.Context(), Route{Thread: true}, "result", "follow", "key", Findings{})
 		if err == nil || calls != 1 || strings.Contains(err.Error(), "private") {
 			t.Fatal(err)
 		}
@@ -122,21 +122,28 @@ func TestArchitectureDelivery(t *testing.T) {
 	const author = `<at user_id="ou_author">提交作者</at> `
 	const arch = `<at user_id="ou_arch">架构负责人</at> `
 	const fixed = `<at user_id="ou_fixed">负责人</at> `
+	const ordinaryText = "有 1 条普通问题，请核实。\n"
+	const architectureText = "有 2 条服务端架构问题，请核实。"
+	mixed := Findings{Architecture: 2, Ordinary: 1}
+	only := Findings{Architecture: 2}
 	for _, tc := range []struct {
 		name, email, owner, architect string
-		normal, rootOnly              bool
-		mentions, wantError           string
+		counts                        Findings
+		rootOnly                      bool
+		follow, wantError             string
 	}{
-		{"additional", "user@example.org", "", "ou_arch", false, false, author + arch, ""},
-		{"ordinary", "user@example.org", "", "ou_arch", true, false, author, ""},
-		{"disabled", "user@example.org", "", "", false, false, author, ""},
-		{"same", "user@example.org", "", "ou_author", false, false, author, ""},
-		{"unknown author", "", "", "ou_arch", false, false, arch, "提交作者"},
-		{"directory failure", "other@example.org", "", "ou_arch", false, false, arch, "提交作者"},
-		{"author left", "left@example.org", "", "ou_arch", false, false, arch, "提交作者"},
-		{"architect left", "user@example.org", "", "ou_left", false, false, author, "架构负责人"},
-		{"neither", "", "", "ou_left", false, false, "", "架构负责人"},
-		{"fixed root", "", "ou_fixed", "ou_arch", false, true, fixed + arch, ""},
+		{"architecture only", "user@example.org", "", "ou_arch", only, false, arch + architectureText, ""},
+		{"architecture only fixed", "", "ou_fixed", "ou_arch", only, false, arch + architectureText, ""},
+		{"no fallback", "user@example.org", "", "ou_left", only, false, architectureText, "架构负责人"},
+		{"mixed", "user@example.org", "", "ou_arch", mixed, false, author + ordinaryText + arch + architectureText, ""},
+		{"ordinary", "user@example.org", "", "ou_arch", Findings{}, false, author + "follow", ""},
+		{"disabled", "user@example.org", "", "", mixed, false, author + "follow", ""},
+		{"same", "user@example.org", "", "ou_author", mixed, false, author + ordinaryText + architectureText, ""},
+		{"unknown author", "", "", "ou_arch", mixed, false, ordinaryText + arch + architectureText, "提交作者"},
+		{"directory failure", "other@example.org", "", "ou_arch", mixed, false, ordinaryText + arch + architectureText, "提交作者"},
+		{"author left", "left@example.org", "", "ou_arch", mixed, false, ordinaryText + arch + architectureText, "提交作者"},
+		{"architect left", "user@example.org", "", "ou_left", mixed, false, author + ordinaryText + architectureText, "架构负责人"},
+		{"fixed root", "", "ou_fixed", "ou_arch", mixed, true, fixed + ordinaryText + arch + architectureText, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			old := http.DefaultTransport
@@ -172,21 +179,12 @@ func TestArchitectureDelivery(t *testing.T) {
 				}
 			})
 			r := Route{AppID: app.ID, ChatID: "oc_team", Enabled: true, OnSuccess: true, Thread: !tc.rootOnly, Message: DefaultMessage, Reply: DefaultReply, ByAuthor: tc.owner == "", MemberID: tc.owner, ArchitectureMemberID: tc.architect}
-			send := app.DeliverArchitecture
-			if tc.normal {
-				send = app.Deliver
-			}
-			err := send(t.Context(), r, "result", "follow", "run", tc.email)
+			err := app.Deliver(t.Context(), r, "result", "follow", "run", tc.email, tc.counts)
 			if (err == nil) != (tc.wantError == "") || (err != nil && !strings.Contains(err.Error(), tc.wantError)) {
 				t.Fatalf("error = %v, want %q", err, tc.wantError)
 			}
-			want := "result"
-			if tc.rootOnly {
-				want = tc.mentions + want
-			} else if tc.mentions != "" {
-				want += "\n" + tc.mentions + "follow"
-			}
-			if got := strings.Join(messages, "\n"); got != want || lists != 1 {
+			want := "result\n" + tc.follow
+			if got := strings.Join(messages, "\n"); got != want || lists != 1 || (len(messages) == 1) != tc.rootOnly {
 				t.Fatalf("messages %q, want %q, membership queries %d", got, want, lists)
 			}
 		})

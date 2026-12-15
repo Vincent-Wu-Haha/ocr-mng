@@ -45,6 +45,7 @@ func TestAuthorNotification(t *testing.T) {
 		mention                                  bool
 	}{
 		{"architecture", "alias@example.com", "ou_author", "success", `{"status":"complete","comments":[{"content":"「服务端架构·接口」sensitive text"},{"content":"「服务端架构·流程」secret"}]}`, "2 个问题", true},
+		{"mixed", "alias@example.com", "ou_author", "success", `{"status":"complete","comments":[{"content":"「服务端架构·接口」sensitive text"},{"content":"「服务端架构·流程」secret"},{"content":"other"}]}`, "3 个问题", true},
 		{"ordinary", "alias@example.com", "ou_author", "success", `{"status":"complete","comments":[{"content":"「架构·接口」前端"}]}`, "1 个问题", true},
 		{"mapped", "ALIAS@example.com", "ou_author", "success", `{"status":"complete","comments":[{},{}]}`, "2 个问题", true},
 		{"directory", "api@example.com", "ou_api", "success", `{"status":"complete","summary":{"files_reviewed":1,"comments":0}}`, "可以合入代码", true},
@@ -78,6 +79,9 @@ func TestAuthorNotification(t *testing.T) {
 				raw := `{"code":0}`
 				switch req.URL.Path {
 				case "/git/api/v1/repos/team/app/git/commits/" + sha:
+					if tc.name == "architecture" {
+						t.Fatal("architecture-only review requested author")
+					}
 					if req.Header.Get("Authorization") != "token pat" {
 						t.Fatal("no repo credential")
 					}
@@ -105,14 +109,17 @@ func TestAuthorNotification(t *testing.T) {
 					if err := json.Unmarshal([]byte(m.Content), &msg); err != nil {
 						t.Fatal(err)
 					}
-					if !strings.Contains(msg.Text, tc.expect) || strings.Contains(msg.Text, "@example") || strings.Contains(msg.Text, "可以合入代码") != (tc.name == "directory") {
+					wantArch := (tc.name == "architecture" || tc.name == "mixed") && sent == 2
+					if !wantArch && !strings.Contains(msg.Text, tc.expect) || strings.Contains(msg.Text, "@example") || strings.Contains(msg.Text, "可以合入代码") != (tc.name == "directory") {
 						t.Fatal(msg.Text)
 					}
-					wantArch := tc.name == "architecture" && sent == 2
+					if tc.name == "mixed" && sent == 2 && !strings.Contains(msg.Text, "提交作者</at> 有 1 条普通问题，请核实。\n<at user_id=\"ou_arch\">架构负责人</at> 有 2 条服务端架构问题") {
+						t.Fatal(msg.Text)
+					}
 					if strings.Contains(msg.Text, "ou_arch") != wantArch || strings.Contains(msg.Text, "2 条服务端架构问题") != wantArch || strings.Contains(msg.Text, "sensitive text") {
 						t.Fatal("wrong architecture notification", msg.Text)
 					}
-					if strings.Contains(msg.Text, "<at ") != (sent == 2) || sent == 2 && !strings.Contains(msg.Text, tc.member) {
+					if strings.Contains(msg.Text, "<at ") != (sent == 2) || strings.Contains(msg.Text, tc.member) != (sent == 2 && tc.name != "architecture") {
 						t.Fatal("wrong mention", msg.Text)
 					}
 					raw = `{"code":0,"data":{"message_id":"om_root"}}`

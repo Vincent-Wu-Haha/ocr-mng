@@ -117,5 +117,9 @@ func (e *Engine) publishAuto(ctx context.Context, client *githost.Client, pat st
 		}
 		return nil, err
 	}
+	if !shouldPost {
+		// All findings were previously reported. No new recipients to notify.
+		return nil, nil
+	}
 	return &result, nil
 }
