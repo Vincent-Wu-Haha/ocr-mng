@@ -21,7 +21,7 @@ func TestNotifyPerRepository(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.Close()
+	defer func() { _ = st.Close() }()
 	host, err := st.CreateGitHost(ctx, store.GitHost{Name: "demo", Kind: "gitea", APIBaseURL: "https://git.example.org/git/api/v1", WebBaseURL: "https://git.example.org/git"}, "")
 	if err != nil {
 		t.Fatal(err)
@@ -39,10 +39,13 @@ func TestNotifyPerRepository(t *testing.T) {
 			t.Fatal(err)
 		}
 		route := feishu.Route{AppID: app.ID, Enabled: true, ChatID: "oc_" + name, MemberID: "ou_" + name, OnSuccess: name == "first", OnFailure: name == "second", Thread: true, Message: feishu.DefaultMessage, Reply: "{repo} {pr}"}
+		if name == "second" {
+			route.Message = "{repo} #{pr} {status} {link}"
+		}
 		if err := st.SaveFeishu(ctx, id, store.FeishuHook{Route: &route}); err != nil {
 			t.Fatal(err)
 		}
-		for _, status := range []string{"success", "failed", "running"} {
+		for _, status := range []string{"success", "failed", "running", store.RunSkipped, store.RunSuperseded} {
 			calls := 0
 			http.DefaultTransport = notificationTransport(func(req *http.Request) (*http.Response, error) {
 				calls++
@@ -66,7 +69,7 @@ func TestNotifyPerRepository(t *testing.T) {
 					if calls == 2 {
 						expected := "结果不完整"
 						if status == "failed" {
-							expected = "审查失败"
+							expected = "详见运行记录"
 						}
 						if m.Chat != "oc_"+name || !strings.Contains(m.Content, "/git/team/"+name+"/pulls/42") || !strings.Contains(m.Content, expected) {
 							t.Fatal("wrong route or template", m)

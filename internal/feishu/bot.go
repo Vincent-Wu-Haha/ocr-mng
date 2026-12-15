@@ -53,11 +53,11 @@ func send(ctx context.Context, client *http.Client, hook, secret, text string) e
 	resp, err := client.Do(req)
 	// Errors from http.Client include the secret webhook path. Never log them.
 	if err != nil {
-		return errors.New("Feishu connection failed")
+		return errors.New("feishu connection failed")
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("Feishu HTTP %d", resp.StatusCode)
+		return fmt.Errorf("feishu HTTP %d", resp.StatusCode)
 	}
 	var result struct {
 		Code   *int `json:"code"`
@@ -73,7 +73,7 @@ func send(ctx context.Context, client *http.Client, hook, secret, text string) e
 		return errors.New("missing Feishu response code")
 	}
 	if *result.Code != 0 {
-		return fmt.Errorf("Feishu error code %d", *result.Code)
+		return fmt.Errorf("feishu error code %d", *result.Code)
 	}
 	return nil
 }

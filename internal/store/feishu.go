@@ -33,7 +33,7 @@ func (s *Store) ListFeishu(ctx context.Context) (map[int64]FeishuHook, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	hooks := make(map[int64]FeishuHook)
 	for rows.Next() {
 		var id int64

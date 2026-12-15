@@ -21,7 +21,25 @@ func expandMessage(run store.ReviewRun, host store.GitHost) *strings.Replacer {
 		route = "pull"
 	}
 	link := fmt.Sprintf("%s/%s/%s/%s/%d", strings.TrimRight(host.WebBaseURL, "/"), url.PathEscape(run.RepoOwner), url.PathEscape(run.RepoName), route, run.PRNumber)
-	resultText := "审查失败，请查看运行记录。"
+	var reason, resultText string
+	if run.Status == "failed" {
+		message := run.ErrorMessage
+		// For partial reviews the CLI often puts the actual cause only in JSON.
+		if run.OCROutputPath != "" && (strings.HasPrefix(message, "incomplete automatic review") || strings.HasPrefix(message, "ocr review")) {
+			var result ocr.Result
+			if data, err := os.ReadFile(run.OCROutputPath); err == nil && json.Unmarshal(data, &result) == nil {
+				var detail strings.Builder
+				detail.WriteString(message)
+				detail.WriteString("\n" + result.Message)
+				for _, warning := range result.Warnings.Actionable() {
+					detail.WriteString("\n" + warning.Message)
+				}
+				message = detail.String()
+			}
+		}
+		reason = failureReason(message)
+		resultText = fmt.Sprintf("审查失败，%s（运行 #%d）。", reason, run.ID)
+	}
 	state, count, summary := "审查失败", "—", ""
 	if run.Status == "success" {
 		state = "审查完成"
@@ -43,7 +61,7 @@ func expandMessage(run store.ReviewRun, host store.GitHost) *strings.Replacer {
 			}
 		}
 	}
-	return strings.NewReplacer("{result}", resultText, "{repo}", run.RepoDisplay(), "{pr}", fmt.Sprint(run.PRNumber), "{status}", state, "{link}", link, "{count}", count, "{summary}", summary)
+	return strings.NewReplacer("{result}", resultText, "{reason}", reason, "{run}", fmt.Sprint(run.ID), "{repo}", run.RepoDisplay(), "{pr}", fmt.Sprint(run.PRNumber), "{status}", state, "{link}", link, "{count}", count, "{summary}", summary)
 }
 
 func notificationText(run store.ReviewRun, host store.GitHost) string {
@@ -90,7 +108,11 @@ func (e *Engine) notify(runID int64) error {
 			}
 		}
 		vars := expandMessage(run, host)
-		return app.Deliver(ctx, *r, vars.Replace(r.Message), vars.Replace(r.Reply), fmt.Sprintf("%d-%d-%s", run.RepoID, run.ID, run.HeadSHA), email)
+		message := r.Message
+		if run.Status == "failed" && !strings.Contains(message, "{result}") && !strings.Contains(message, "{reason}") {
+			message += "\n{reason}（运行 #{run}）"
+		}
+		return app.Deliver(ctx, *r, vars.Replace(message), vars.Replace(r.Reply), fmt.Sprintf("%d-%d-%s", run.RepoID, run.ID, run.HeadSHA), email)
 	}
 	return feishu.Send(ctx, hook.URL, hook.Secret, notificationText(run, host))
 }

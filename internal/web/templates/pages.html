@@ -262,6 +262,8 @@ sync();
 <select class="dads-select__select" data-size="md" id="runs-filter-status" name="status">
 <option value="all" {{if eq .ListView.Filter.Status ""}}selected{{end}}>{{.L.T "runs.filter.all"}}</option>
 <option value="success" {{if eq .ListView.Filter.Status "success"}}selected{{end}}>{{statusLabel "success"}}</option>
+<option value="skipped" {{if eq .ListView.Filter.Status "skipped"}}selected{{end}}>{{statusLabel "skipped"}}</option>
+<option value="superseded" {{if eq .ListView.Filter.Status "superseded"}}selected{{end}}>{{statusLabel "superseded"}}</option>
 <option value="failed" {{if eq .ListView.Filter.Status "failed"}}selected{{end}}>{{statusLabel "failed"}}</option>
 <option value="running" {{if eq .ListView.Filter.Status "running"}}selected{{end}}>{{statusLabel "running"}}</option>
 <option value="pending" {{if eq .ListView.Filter.Status "pending"}}selected{{end}}>{{statusLabel "pending"}}</option>
@@ -935,6 +937,7 @@ if(input){input.addEventListener("input",sync);}
 {{if .Run.CommentURL}}<a class="dads-button" data-type="solid-fill" data-size="md" href="{{.Run.CommentURL}}" target="_blank" rel="noopener">{{.L.T "run_detail.view_post"}}</a>{{end}}
 </div>
 </div>
+{{if and (eq .Run.Status "skipped" "superseded") .Run.ErrorMessage}}<p>{{.Run.ErrorMessage}}</p>{{end}}
 {{if and (eq .Run.Status "failed") .Run.ErrorMessage}}
 <div class="dads-notification-banner rm-notification-banner" data-style="color-chip" data-type="error" role="alert">
 <h2 class="dads-notification-banner__heading">

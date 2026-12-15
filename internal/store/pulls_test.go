@@ -13,7 +13,7 @@ func pullFixture(t *testing.T) (*Store, func(string, string) Repo) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { st.Close() })
+	t.Cleanup(func() { _ = st.Close() })
 	ctx := t.Context()
 	host, err := st.CreateGitHost(ctx, GitHost{Name: "test", Kind: "gitea", APIBaseURL: "https://git.invalid/api/v1", WebBaseURL: "https://git.invalid"}, "pat")
 	if err != nil {
@@ -201,7 +201,7 @@ func TestUpgradePreservesExistingRunsAndRecordedHeads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.Close()
+	defer func() { _ = st.Close() }()
 	if n, err := st.SyncOpenPulls(ctx, r, []OpenPull{samplePull(r, 7)}); n != 0 || err != nil {
 		t.Fatal(n, err)
 	}

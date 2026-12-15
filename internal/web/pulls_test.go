@@ -35,7 +35,7 @@ func TestPullsPreviewAndLatestRevision(t *testing.T) {
 	var state atomic.Value
 	state.Store("closed")
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprintf(w, `{"state":"%s","number":5,"head":{"sha":"abc"},"base":{"ref":"main"}}`, state.Load().(string))
+		_, _ = fmt.Fprintf(w, `{"state":"%s","number":5,"head":{"sha":"abc"},"base":{"ref":"main"}}`, state.Load().(string))
 	}))
 	defer fake.Close()
 	s.engine = review.NewEngine(config.Config{DataDir: s.dataDir}, s.store, nil)

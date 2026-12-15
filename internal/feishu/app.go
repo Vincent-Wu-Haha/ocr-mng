@@ -118,7 +118,7 @@ func (c *client) call(ctx context.Context, path string, body any) (response, err
 	if err != nil {
 		return out, errors.New("无法连接飞书开放平台")
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&out); err != nil || out.Code == nil {
 		return out, fmt.Errorf("飞书响应异常 (HTTP %d)", resp.StatusCode)
 	}

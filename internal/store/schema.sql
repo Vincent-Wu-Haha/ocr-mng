@@ -80,7 +80,7 @@ CREATE TABLE IF NOT EXISTS review_runs (
     pr_number INTEGER NOT NULL,
     head_sha TEXT NOT NULL,
     base_ref TEXT NOT NULL,
-    status TEXT NOT NULL CHECK (status IN ('pending', 'running', 'success', 'failed')),
+    status TEXT NOT NULL CHECK (status IN ('pending', 'running', 'success', 'failed', 'skipped', 'superseded')),
     trigger_kind TEXT NOT NULL CHECK (trigger_kind IN ('label', 'manual')),
     is_backfill INTEGER NOT NULL DEFAULT 0,
     error_message TEXT,

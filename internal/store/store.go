@@ -70,6 +70,11 @@ type PRSnapshot struct {
 	UpdatedAt       time.Time
 }
 
+const (
+	RunSkipped    = "skipped"
+	RunSuperseded = "superseded"
+)
+
 type ReviewRun struct {
 	ID              int64
 	RepoID          int64
@@ -218,7 +223,7 @@ func (s *Store) migrate(ctx context.Context) error {
 			return fmt.Errorf("migration %q: %w", stmt, err)
 		}
 	}
-	return nil
+	return s.migrateRunStatuses(ctx)
 }
 
 func (s *Store) GetGlobalSettings(ctx context.Context) (GlobalSettings, error) {
@@ -794,7 +799,7 @@ func (s *Store) FailInterruptedReviewRuns(ctx context.Context, reason string) (i
 
 func (s *Store) PurgeOldReviewRuns(ctx context.Context, retentionDays int) (int64, error) {
 	cutoff := time.Now().UTC().AddDate(0, 0, -retentionDays).Format(time.RFC3339)
-	res, err := s.db.ExecContext(ctx, `DELETE FROM review_runs WHERE status IN ('failed','success') AND created_at < ?`, cutoff)
+	res, err := s.db.ExecContext(ctx, `DELETE FROM review_runs WHERE status IN ('failed','success','skipped','superseded') AND created_at < ?`, cutoff)
 	if err != nil {
 		return 0, err
 	}

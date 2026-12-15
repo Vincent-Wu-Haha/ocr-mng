@@ -38,7 +38,7 @@ func (s *Store) SyncOpenPulls(ctx context.Context, repo Repo, pulls []OpenPull) 
 	if err != nil {
 		return 0, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	var include bool
 	err = tx.QueryRowContext(ctx, `DELETE FROM initial_polls WHERE repo_id=? RETURNING include_existing`, repo.ID).Scan(&include)
 	initial := err == nil && repo.TriggerLabel == AutoTrigger
@@ -101,7 +101,7 @@ func (s *Store) ListOpenPulls(ctx context.Context) ([]OpenPull, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []OpenPull
 	for rows.Next() {
 		var p OpenPull
@@ -117,10 +117,11 @@ func (s *Store) ListOpenPulls(ctx context.Context) ([]OpenPull, error) {
 			return nil, err
 		}
 		active := status == "pending" || status == "running"
+		ended := head == p.Head && (status == "failed" || status == RunSkipped || status == RunSuperseded)
 		switch {
 		case active && head != p.Head:
 			p.Status = "superseded"
-		case active || (head == p.Head && status == "failed"):
+		case active || ended:
 			p.Status = status
 		case p.Success == p.Head:
 			p.Status = "success"
@@ -137,7 +138,7 @@ func (s *Store) ListOpenPulls(ctx context.Context) ([]OpenPull, error) {
 		default:
 			p.Status = "unreviewed"
 		}
-		p.Eligible = enabled && label == AutoTrigger && !active && p.Success != p.Head && p.Status != "failed"
+		p.Eligible = enabled && label == AutoTrigger && !active && p.Success != p.Head && !ended
 		out = append(out, p)
 	}
 	return out, rows.Err()
@@ -176,7 +177,7 @@ func (s *Store) QueueBackfills(ctx context.Context, items []Revision) error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	for _, item := range items {
 		ok, err := enqueueBackfill(ctx, tx, item)
 		if err != nil {

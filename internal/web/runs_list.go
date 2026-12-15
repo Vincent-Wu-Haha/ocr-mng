@@ -18,10 +18,12 @@ const (
 )
 
 var allowedRunStatuses = map[string]struct{}{
-	"success": {},
-	"failed":  {},
-	"running": {},
-	"pending": {},
+	store.RunSkipped:    {},
+	store.RunSuperseded: {},
+	"success":           {},
+	"failed":            {},
+	"running":           {},
+	"pending":           {},
 }
 
 type runsListQuery struct {

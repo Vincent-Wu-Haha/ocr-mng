@@ -115,7 +115,7 @@ func (s *Server) openPulls(w http.ResponseWriter, r *http.Request) {
 		v.Rows = append(v.Rows, pullRow{OpenPull: p, Key: key, URL: link, Notify: pullNotification(hook)})
 	}
 	if len(wanted) > 0 {
-		http.Error(w, v.L.T("pulls.changed"), 409)
+		http.Error(w, v.L.T("pulls.changed"), http.StatusConflict)
 		return
 	}
 	if r.URL.Path == "/pulls/backfill" && v.Preview {
@@ -127,7 +127,7 @@ func (s *Server) openPulls(w http.ResponseWriter, r *http.Request) {
 		defer cancel()
 		if err := s.engine.Backfill(ctx, revisions); err != nil {
 			slog.WarnContext(ctx, "backfill rejected", "error", err)
-			http.Error(w, v.L.T("pulls.changed"), 409)
+			http.Error(w, v.L.T("pulls.changed"), http.StatusConflict)
 			return
 		}
 		http.Redirect(w, r, "/runs?flash=queued", http.StatusSeeOther)

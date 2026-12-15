@@ -72,20 +72,27 @@ func autoNoNewIssuesMessage(lang string) string {
 	return "No new issues in this review scope."
 }
 
-func (e *Engine) publishAuto(ctx context.Context, client *githost.Client, pat string, repo store.RepoView, run *store.ReviewRun, state store.AutoState, from string, result ocr.Result, lang string) error {
+func checkRevision(ctx context.Context, client *githost.Client, pat string, repo store.RepoView, run store.ReviewRun) error {
 	latest, err := client.GetPullRequest(ctx, pat, repo.Owner, repo.Name, run.PRNumber)
 	if err != nil {
-		return err
+		return fmt.Errorf("verify PR: %w", err)
 	}
 	if latest.HeadSHA != run.HeadSHA || (latest.BaseRef != "" && latest.BaseRef != run.BaseRef) {
-		return fmt.Errorf("PR changed during review; skipped stale comment")
+		return errSuperseded
+	}
+	return nil
+}
+
+func (e *Engine) publishAuto(ctx context.Context, client *githost.Client, pat string, repo store.RepoView, run *store.ReviewRun, state store.AutoState, from string, result ocr.Result, lang string) error {
+	if err := checkRevision(ctx, client, pat, repo, *run); err != nil {
+		return err
 	}
 	current, err := e.store.GetRepo(ctx, repo.ID)
 	if err != nil {
 		return err
 	}
 	if !current.Enabled || current.TriggerLabel != store.AutoTrigger || current.Owner != repo.Owner || current.Name != repo.Name || current.GitHostID != repo.GitHostID {
-		return fmt.Errorf("repository configuration changed or disabled")
+		return errRepoChanged
 	}
 	original := len(result.Comments)
 	incremental := from == state.Head && state.Head != ""
@@ -100,7 +107,7 @@ func (e *Engine) publishAuto(ctx context.Context, client *githost.Client, pat st
 		body += fmt.Sprintf("\n\n%s · `%s` → `%s`", autoReviewKindLabel(lang, incremental), formatRangeEndpoint(from), formatRangeEndpoint(run.HeadSHA))
 		run.CommentURL, err = client.CreateIssueComment(ctx, pat, repo.Owner, repo.Name, run.PRNumber, body)
 		if err != nil {
-			return err
+			return fmt.Errorf("post review: %w", err)
 		}
 	}
 	if err := e.store.SaveAutoSuccess(ctx, *run, keys); err != nil {

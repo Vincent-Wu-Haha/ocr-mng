@@ -2,6 +2,7 @@ package review
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -356,16 +357,18 @@ func (e *Engine) runReview(run store.ReviewRun) {
 
 	repo, client, pat, pr, baseRef, err := e.fetchPR(ctx, run.RepoID, run.PRNumber)
 	if err != nil {
-		e.finishFailed(ctx, run, repo, pr, err)
+		e.finishUnpublished(ctx, run, repo, err)
 		return
 	}
 
-	if run.TriggerKind == store.TriggerBackfill && (repo.TriggerLabel != store.AutoTrigger || run.BaseRef != baseRef) {
-		e.finishFailed(ctx, run, repo, pr, store.ErrPullChanged)
+	if repo.TriggerLabel == store.AutoTrigger && run.TriggerKind != "manual" &&
+		(pr.HeadSHA != run.HeadSHA || (run.TriggerKind == store.TriggerBackfill && run.BaseRef != baseRef)) {
+		e.finishUnpublished(ctx, run, repo, errSuperseded)
 		return
 	}
-	if repo.TriggerLabel == store.AutoTrigger && (!repo.Enabled || (run.TriggerKind != "manual" && pr.HeadSHA != run.HeadSHA)) {
-		e.finishFailed(ctx, run, repo, pr, fmt.Errorf("disabled or superseded revision"))
+	if (run.TriggerKind == store.TriggerBackfill && repo.TriggerLabel != store.AutoTrigger) ||
+		(repo.TriggerLabel == store.AutoTrigger && !repo.Enabled) {
+		e.finishUnpublished(ctx, run, repo, errRepoChanged)
 		return
 	}
 	run.HeadSHA = pr.HeadSHA
@@ -374,14 +377,14 @@ func (e *Engine) runReview(run store.ReviewRun) {
 
 	gs, err := e.store.GetGlobalSettings(ctx)
 	if err != nil {
-		e.finishFailed(ctx, run, repo, pr, err)
+		e.finishUnpublished(ctx, run, repo, err)
 		return
 	}
 
 	reviewLang := EffectiveReviewLanguage(gs, repo.ReviewLanguage)
 	sel, err := ResolveLLMSelection(ctx, e.store, gs, repo, reviewLang)
 	if err != nil {
-		e.finishFailed(ctx, run, repo, pr, fmt.Errorf("llm: %w", err))
+		e.finishUnpublished(ctx, run, repo, fmt.Errorf("llm: %w", err))
 		return
 	}
 	run.LLMProviderName = sel.ProviderName
@@ -389,20 +392,22 @@ func (e *Engine) runReview(run store.ReviewRun) {
 	_ = e.store.UpdateReviewRun(ctx, run)
 
 	err = e.executeReview(ctx, repo, client, pat, gs, pr, baseRef, &run, sel)
-	finished := time.Now()
-	run.FinishedAt = &finished
 	if err != nil {
-		run.Status = "failed"
-		run.ErrorMessage = err.Error()
-		_ = e.store.UpdateReviewRun(ctx, run)
-		_ = e.store.SavePRSnapshot(ctx, store.PRSnapshot{
-			RepoID:          repo.ID,
-			PRNumber:        pr.Number,
-			HasTriggerLabel: true,
-		})
-		e.log.Error("review failed", "run_id", run.ID, "repo_id", repo.ID, "pr_number", pr.Number, "err", err)
+		// A deleted branch or a failed post can race with a merge or a push.
+		// Only positive evidence from the host may suppress the original failure.
+		if unpublishedStatus(err) == "failed" && run.CommentURL == "" && !errors.Is(err, errRepoChanged) {
+			check, cancel := context.WithTimeout(ctx, 5*time.Second)
+			currentErr := checkRevision(check, client, pat, repo, run)
+			cancel()
+			if currentErr != nil && unpublishedStatus(currentErr) != "failed" {
+				err = currentErr
+			}
+		}
+		e.finishUnpublished(ctx, run, repo, err)
 		return
 	}
+	finished := time.Now()
+	run.FinishedAt = &finished
 	run.Status = "success"
 	_ = e.store.UpdateReviewRun(ctx, run)
 
@@ -417,12 +422,34 @@ func (e *Engine) runReview(run store.ReviewRun) {
 	_ = e.store.SavePRSnapshot(ctx, snap)
 }
 
-func (e *Engine) finishFailed(ctx context.Context, run store.ReviewRun, repo store.RepoView, pr githost.PullRequest, err error) {
+var (
+	errSuperseded  = errors.New("PR head or base changed; skipped stale review")
+	errRepoChanged = errors.New("repository configuration changed or disabled")
+)
+
+func unpublishedStatus(err error) string {
+	switch {
+	case errors.Is(err, githost.ErrPullClosed), errors.Is(err, githost.ErrPullMerged):
+		return store.RunSkipped
+	case errors.Is(err, errSuperseded):
+		return store.RunSuperseded
+	default:
+		return "failed"
+	}
+}
+
+func (e *Engine) finishUnpublished(ctx context.Context, run store.ReviewRun, repo store.RepoView, err error) {
 	finished := time.Now()
-	run.Status = "failed"
+	run.Status = unpublishedStatus(err)
 	run.ErrorMessage = err.Error()
 	run.FinishedAt = &finished
-	_ = e.store.UpdateReviewRun(ctx, run)
+	if saveErr := e.store.UpdateReviewRun(ctx, run); saveErr != nil {
+		e.log.Error("save review outcome", "run_id", run.ID, "err", saveErr)
+	}
+	if run.Status != "failed" {
+		e.log.Info("review skipped", "run_id", run.ID, "status", run.Status, "reason", err)
+		return
+	}
 	if repo.ID != 0 {
 		_ = e.store.SavePRSnapshot(ctx, store.PRSnapshot{
 			RepoID:          repo.ID,
@@ -449,7 +476,7 @@ func (e *Engine) fetchPR(ctx context.Context, repoID int64, prNumber int) (store
 	client := githost.New(host.Kind, host.APIBaseURL, host.WebBaseURL)
 	pr, err := client.GetPullRequest(ctx, pat, repo.Owner, repo.Name, prNumber)
 	if err != nil {
-		return repo, client, pat, githost.PullRequest{}, "", err
+		return repo, client, pat, githost.PullRequest{}, "", fmt.Errorf("fetch PR: %w", err)
 	}
 	baseRef := pr.BaseRef
 	if baseRef == "" {
@@ -515,18 +542,24 @@ func (e *Engine) executeReview(ctx context.Context, repo store.RepoView, client 
 
 	if repo.TriggerLabel == store.AutoTrigger {
 		if ocrErr != nil {
-			return ocrErr
+			return fmt.Errorf("ocr review: %w", ocrErr)
 		}
-		if result.Failed() || result.HasReviewWarnings() || len(raw) == 0 || (result.Summary.BudgetExceeded != nil && *result.Summary.BudgetExceeded) {
+		if result.Summary.BudgetExceeded != nil && *result.Summary.BudgetExceeded {
+			return errors.New("ocr review: budget exceeded")
+		}
+		if result.Failed() || result.HasReviewWarnings() || len(raw) == 0 {
 			return fmt.Errorf("incomplete automatic review (status=%q warnings=%d raw=%d): check run output before retrying",
 				result.Status, len(result.Warnings.Actionable()), len(raw))
 		}
 		return e.publishAuto(ctx, client, pat, repo, run, state, fromRef, result, reviewLang)
 	}
 	if shouldPostOCRResult(result, ocrErr) {
+		if err := checkRevision(ctx, client, pat, repo, *run); err != nil {
+			return err
+		}
 		commentURL, postErr := e.postResult(ctx, client, pat, repo, pr, result, reviewLang)
 		if postErr != nil {
-			return postErr
+			return fmt.Errorf("post review: %w", postErr)
 		}
 		run.CommentURL = commentURL
 	}

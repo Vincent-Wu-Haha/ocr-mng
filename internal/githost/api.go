@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,6 +16,11 @@ import (
 )
 
 var httpClient = &http.Client{Timeout: 60 * time.Second}
+
+var (
+	ErrPullMerged = errors.New("pull request merged")
+	ErrPullClosed = errors.New("pull request closed")
+)
 
 type PullRequest struct {
 	Draft     bool
@@ -156,6 +162,7 @@ func (c *Client) GetPullRequest(ctx context.Context, pat, owner, repo string, pr
 		return PullRequest{}, err
 	}
 	var raw struct {
+		Merged bool   `json:"merged"`
 		State  string `json:"state"`
 		Number int    `json:"number"`
 		Title  string `json:"title"`
@@ -173,8 +180,13 @@ func (c *Client) GetPullRequest(ctx context.Context, pat, owner, repo string, pr
 	if err := json.Unmarshal(body, &raw); err != nil {
 		return PullRequest{}, err
 	}
-	if raw.State != "open" {
-		return PullRequest{}, fmt.Errorf("pull request not open: #%d", prNumber)
+	switch {
+	case raw.Merged || raw.State == "merged":
+		return PullRequest{}, fmt.Errorf("%w: #%d", ErrPullMerged, prNumber)
+	case raw.State == "closed":
+		return PullRequest{}, fmt.Errorf("%w: #%d", ErrPullClosed, prNumber)
+	case raw.State != "open" || strings.TrimSpace(raw.Head.SHA) == "":
+		return PullRequest{}, fmt.Errorf("invalid pull request state or missing head: #%d", prNumber)
 	}
 	labels := make([]string, 0, len(raw.Labels))
 	for _, l := range raw.Labels {
@@ -312,7 +324,7 @@ func (c *Client) do(ctx context.Context, pat, method, url string, payload any) (
 	defer func() { _ = resp.Body.Close() }()
 	respBody, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode >= 300 {
-		return nil, &httpError{resp.StatusCode, fmt.Errorf("git host API %s %s: %s", method, url, strings.TrimSpace(string(respBody)))}
+		return nil, &httpError{resp.StatusCode, fmt.Errorf("git host API HTTP %d %s %s: %s", resp.StatusCode, method, url, strings.TrimSpace(string(respBody)))}
 	}
 	return respBody, nil
 }

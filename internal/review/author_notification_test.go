@@ -17,7 +17,7 @@ func TestAuthorNotification(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.Close()
+	defer func() { _ = st.Close() }()
 	ctx := t.Context()
 	host, err := st.CreateGitHost(ctx, store.GitHost{Name: "git", Kind: "gitea", APIBaseURL: "https://git.example.com/git/api/v1", WebBaseURL: "https://git.example.com/git"}, "pat")
 	if err != nil {
@@ -45,7 +45,7 @@ func TestAuthorNotification(t *testing.T) {
 		{"mapped", "ALIAS@example.com", "ou_author", "success", `{"status":"complete","comments":[{},{}]}`, "2 个问题", true},
 		{"directory", "api@example.com", "ou_api", "success", `{"status":"complete","summary":{"files_reviewed":1,"comments":0}}`, "可以合入代码", true},
 		{"unknown", "other@example.com", "ou_author", "success", `{"status":"complete","summary":{"files_reviewed":0,"comments":0}}`, "人工核对", false},
-		{"left", "alias@example.com", "ou_other", "failed", `{}`, "审查失败", false},
+		{"left", "alias@example.com", "ou_other", "failed", `{"warnings":["context deadline exceeded private@example.com"]}`, "请求超时", false},
 		{"partial", "alias@example.com", "ou_author", "success", `{"status":"completed_with_errors","summary":{"files_reviewed":1,"comments":0}}`, "人工核对", true},
 		{"budget", "alias@example.com", "ou_author", "success", `{"status":"complete","summary":{"files_reviewed":1,"comments":0,"budget_exceeded":true}}`, "人工核对", true},
 	} {
@@ -63,6 +63,9 @@ func TestAuthorNotification(t *testing.T) {
 				t.Fatal(err)
 			}
 			run.OCROutputPath = path
+			if tc.status == "failed" {
+				run.ErrorMessage = "incomplete automatic review"
+			}
 			if err := st.UpdateReviewRun(ctx, run); err != nil {
 				t.Fatal(err)
 			}
@@ -78,11 +81,12 @@ func TestAuthorNotification(t *testing.T) {
 				case "/open-apis/auth/v3/tenant_access_token/internal":
 					raw = `{"code":0,"tenant_access_token":"token"}`
 				case "/open-apis/contact/v3/users/batch_get_id":
-					if tc.name == "unknown" {
+					switch tc.name {
+					case "unknown":
 						raw = `{"code":99991672}`
-					} else if tc.name == "directory" {
+					case "directory":
 						raw = `{"code":0,"data":{"user_list":[{"user_id":"ou_api","email":"api@example.com"}]}}`
-					} else {
+					default:
 						t.Fatal("unexpected directory request")
 					}
 				case "/open-apis/im/v1/chats/oc_team/members":
