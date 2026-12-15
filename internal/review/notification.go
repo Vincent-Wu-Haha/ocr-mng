@@ -81,12 +81,31 @@ func notificationText(run store.ReviewRun, host store.GitHost) string {
 	return expandMessage(run, host, nil).Replace("Open Code Review · {repo} #{pr}\n{result}\n{link}")
 }
 
+// OCR reports a successful skip when the diff contains no reviewable files.
+func skippedEmptyReview(result *ocr.Result) bool {
+	if result == nil || result.Status != "skipped" || len(result.Comments) != 0 || result.HasReviewWarnings() {
+		return false
+	}
+	s := result.Summary
+	if s.BudgetExceeded != nil && *s.BudgetExceeded {
+		return false
+	}
+	// The CLI's early exit for unsupported files omits the summary.
+	if s.FilesReviewed == nil && s.Comments == nil {
+		return result.Message == "No supported files changed."
+	}
+	return s.FilesReviewed != nil && *s.FilesReviewed == 0 && s.Comments != nil && *s.Comments == 0
+}
+
 func (e *Engine) notify(runID int64, sizeSkip *sizeLimitExceeded, published *ocr.Result) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
 	run, err := e.store.GetReviewRun(ctx, runID)
 	if err != nil {
 		return err
+	}
+	if run.Status == "success" && skippedEmptyReview(published) {
+		return nil
 	}
 	if run.Status == store.RunSkipped && sizeSkip != nil {
 		// Only the locally counted, numeric size notice may leave a skipped run.
