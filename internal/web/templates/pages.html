@@ -1035,6 +1035,11 @@ if(input){input.addEventListener("input",sync);}
 <div class="dads-form-control-label__field"><span class="rm-w-s dads-input-text"><input class="dads-input-text__input" data-size="md" id="settings-max-concurrent" name="max_concurrent_reviews" type="number" value="{{.Settings.MaxConcurrentReviews}}" min="1" required aria-required="true"></span></div>
 </div>
 <div class="dads-form-control-label" data-size="md">
+<label class="dads-form-control-label__label" for="settings-max-changed-lines">{{.L.T "settings.max_changed_lines"}} <span class="dads-form-control-label__requirement" data-required="true">{{.L.T "common.required"}}</span></label>
+<p class="dads-form-control-label__support-text" id="settings-max-changed-lines-hint">{{.L.T "settings.max_changed_lines_hint"}}</p>
+<div class="dads-form-control-label__field"><span class="rm-w-s dads-input-text"><input class="dads-input-text__input" data-size="md" id="settings-max-changed-lines" name="max_changed_lines" type="number" value="{{.Settings.MaxChangedLines}}" min="0" required aria-required="true" aria-describedby="settings-max-changed-lines-hint"></span></div>
+</div>
+<div class="dads-form-control-label" data-size="md">
 <label class="dads-form-control-label__label" for="settings-retention">{{.L.T "settings.retention"}} <span class="dads-form-control-label__requirement" data-required="true">{{.L.T "common.required"}}</span></label>
 <div class="dads-form-control-label__field"><span class="rm-w-s dads-input-text"><input class="dads-input-text__input" data-size="md" id="settings-retention" name="review_run_retention_days" type="number" value="{{.Settings.ReviewRunRetentionDays}}" min="1" required aria-required="true"></span></div>
 </div>

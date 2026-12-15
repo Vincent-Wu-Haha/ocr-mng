@@ -327,7 +327,17 @@ func (e *Engine) pollRepo(ctx context.Context, repo store.RepoView) error {
 	return nil
 }
 
+type sizeLimitExceeded struct {
+	gitwork.LineChanges
+	limit int
+}
+
+func (s *sizeLimitExceeded) Error() string {
+	return fmt.Sprintf("本次变更共 %d 行（新增 %d 行，删除 %d 行），超过 %d 行上限，已跳过审查。", s.Added+s.Deleted, s.Added, s.Deleted, s.limit)
+}
+
 func (e *Engine) runReview(run store.ReviewRun) {
+	var sizeSkip *sizeLimitExceeded
 	defer func() {
 		if r := recover(); r != nil {
 			ctx := context.Background()
@@ -343,7 +353,7 @@ func (e *Engine) runReview(run store.ReviewRun) {
 			})
 			e.log.Error("review panic", "run_id", run.ID, "repo_id", run.RepoID, "pr_number", run.PRNumber, "panic", r)
 		}
-		if err := e.notify(run.ID); err != nil {
+		if err := e.notify(run.ID, sizeSkip); err != nil {
 			e.log.Warn("review notification failed", "run_id", run.ID, "error", err)
 		}
 		e.releaseGlobal()
@@ -381,17 +391,7 @@ func (e *Engine) runReview(run store.ReviewRun) {
 		return
 	}
 
-	reviewLang := EffectiveReviewLanguage(gs, repo.ReviewLanguage)
-	sel, err := ResolveLLMSelection(ctx, e.store, gs, repo, reviewLang)
-	if err != nil {
-		e.finishUnpublished(ctx, run, repo, fmt.Errorf("llm: %w", err))
-		return
-	}
-	run.LLMProviderName = sel.ProviderName
-	run.LLMModelName = sel.ModelName
-	_ = e.store.UpdateReviewRun(ctx, run)
-
-	err = e.executeReview(ctx, repo, client, pat, gs, pr, baseRef, &run, sel)
+	err = e.executeReview(ctx, repo, client, pat, gs, pr, baseRef, &run)
 	if err != nil {
 		// A deleted branch or a failed post can race with a merge or a push.
 		// Only positive evidence from the host may suppress the original failure.
@@ -403,6 +403,7 @@ func (e *Engine) runReview(run store.ReviewRun) {
 				err = currentErr
 			}
 		}
+		sizeSkip, _ = err.(*sizeLimitExceeded)
 		e.finishUnpublished(ctx, run, repo, err)
 		return
 	}
@@ -428,6 +429,9 @@ var (
 )
 
 func unpublishedStatus(err error) string {
+	if _, ok := err.(*sizeLimitExceeded); ok {
+		return store.RunSkipped
+	}
 	switch {
 	case errors.Is(err, githost.ErrPullClosed), errors.Is(err, githost.ErrPullMerged):
 		return store.RunSkipped
@@ -485,7 +489,7 @@ func (e *Engine) fetchPR(ctx context.Context, repoID int64, prNumber int) (store
 	return repo, client, pat, pr, baseRef, nil
 }
 
-func (e *Engine) executeReview(ctx context.Context, repo store.RepoView, client *githost.Client, pat string, gs store.GlobalSettings, pr githost.PullRequest, baseRef string, run *store.ReviewRun, sel LLMSelection) error {
+func (e *Engine) executeReview(ctx context.Context, repo store.RepoView, client *githost.Client, pat string, gs store.GlobalSettings, pr githost.PullRequest, baseRef string, run *store.ReviewRun) error {
 	mirrorsRoot := filepath.Join(e.cfg.DataDir, "mirrors")
 	worktreesRoot := filepath.Join(e.cfg.DataDir, "worktrees")
 	cloneURL := client.CloneURL(repo.Owner, repo.Name)
@@ -506,7 +510,28 @@ func (e *Engine) executeReview(ctx context.Context, repo store.RepoView, client 
 			fromRef = state.Head
 		}
 	}
+	if gs.MaxChangedLines > 0 {
+		changes, err := gitwork.ChangedLines(ctx, ws.WorktreeDir, fromRef, pr.HeadSHA)
+		if err != nil {
+			return err
+		}
+		if changes.Added+changes.Deleted > gs.MaxChangedLines {
+			if err := checkRevision(ctx, client, pat, repo, *run); err != nil {
+				return err
+			}
+			return &sizeLimitExceeded{LineChanges: changes, limit: gs.MaxChangedLines}
+		}
+	}
 	reviewLang := EffectiveReviewLanguage(gs, repo.ReviewLanguage)
+	sel, err := ResolveLLMSelection(ctx, e.store, gs, repo, reviewLang)
+	if err != nil {
+		return fmt.Errorf("llm: %w", err)
+	}
+	run.LLMProviderName = sel.ProviderName
+	run.LLMModelName = sel.ModelName
+	if err := e.store.UpdateReviewRun(ctx, *run); err != nil {
+		return err
+	}
 
 	homeDir := OCRHomeDir(e.cfg.DataDir, run.ID)
 	defer func() {

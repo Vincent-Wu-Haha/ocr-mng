@@ -305,6 +305,8 @@ var en = map[string]string{
 	"settings.review_chinese":       "Chinese",
 	"settings.poll_interval":        "Default Poll Interval (seconds)",
 	"settings.min_poll_interval":    "Minimum Poll Interval (seconds)",
+	"settings.max_changed_lines":      "Max Changed Lines per Review",
+	"settings.max_changed_lines_hint": "Count additions and deletions in the review range. Above this limit, skip the review and send one Feishu notification if configured. Set to 0 for no limit.",
 	"settings.max_concurrent":       "Max Concurrent Reviews",
 	"settings.retention":            "Review Run Retention (days)",
 	"settings.default_llm_pair":     "Default LLM pair",
