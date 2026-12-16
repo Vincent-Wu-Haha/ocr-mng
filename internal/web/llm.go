@@ -288,12 +288,7 @@ func (s *Server) llmProviderEdit(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	apiKey, err := s.store.LLMProviderAPIKey(r.Context(), id)
-	if err != nil {
-		http.Error(w, err.Error(), 500)
-		return
-	}
-	outcome := s.runProviderModelSync(r.Context(), p, apiKey, s.page(r, "page.edit_llm_provider").L)
+	// Keep editing available when the provider is unreachable. Only Resync refreshes the catalog.
 	models, err := s.store.ListLLMProviderModels(r.Context(), id)
 	if err != nil {
 		http.Error(w, err.Error(), 500)
@@ -301,8 +296,7 @@ func (s *Server) llmProviderEdit(w http.ResponseWriter, r *http.Request) {
 	}
 	enabled := enabledLLMModels(models)
 	view := s.llmProviderEditFormView(r, id, p.HasAPIKey, p, models, enabled)
-	loc := s.page(r, view.FormTitleKey).L
-	s.applySyncOutcome(&view, outcome, loc)
+	view.SyncSkipped = strings.TrimSpace(p.APIBaseURL) == "" || !p.HasAPIKey
 	s.renderLLMProviderForm(w, r, view)
 }
 
