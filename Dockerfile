@@ -5,8 +5,8 @@ ARG RM_VERSION=dev
 ARG RM_COMMIT=unknown
 ARG RM_IMAGE_TAG=local
 ARG RM_BASE_IMAGE
-COPY scripts/build-ocr-no-retry.sh /tmp/
-RUN bash /tmp/build-ocr-no-retry.sh /out/ocr
+COPY scripts/build-ocr.sh /tmp/
+RUN bash /tmp/build-ocr.sh /out/ocr
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
