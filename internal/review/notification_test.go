@@ -182,3 +182,53 @@ func TestNotifyEmptyReview(t *testing.T) {
 		})
 	}
 }
+
+func TestFailureWithGenericOCRSummary(t *testing.T) {
+	path := t.TempDir() + "/result.json"
+	if err := os.WriteFile(path, []byte(`{"status":"failed","message":"Review failed: 0 finding(s); 2 of 2 selected item(s) failed.","comments":null}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	const log = `ocr review: [ocr] 4 file(s) changed, reviewing 2 in /private
+[ocr] Skipping docs/example.md — filtered by path/extension rules
+[ocr] Plan phase failed for group "src/example.py": plan request: Post "https://private": net/http: TLS handshake timeout (continuing without plan)
+[ocr]   ▶ code_search search_text=invalid_api_key
+[ocr] Subtask error for group "src/example.go": LLM completion error: `
+	for _, tc := range []struct{ failure, want string }{
+		{`Post "https://private": net/http: TLS handshake timeout`, "TLS 握手超时"},
+		{`Post "https://private": dial tcp 127.0.0.1:443: i/o timeout`, "网络连接超时"},
+		{`Post "https://private": socks connect tcp 127.0.0.1:443: EOF`, "代理连接中断"},
+		{`POST "https://private": 429 Too Many Requests {
+    "code": "insufficient_quota",
+    "message": "private"
+  }`, "模型配额不足（HTTP 429）"},
+		{`POST "https://private": 429 Too Many Requests`, "请求受限或配额不足（HTTP 429）"},
+		{`POST "https://private": 429 Too Many Requests {"code":"rate_limit_exceeded"}`, "请求触发限流（HTTP 429）"},
+		{`POST "https://private": 401 Unauthorized {"code":"invalid_api_key"}`, "API 密钥无效（HTTP 401）"},
+		{`POST "https://private": 403 Forbidden`, "权限不足（HTTP 403）"},
+		{`POST "https://private": 402 Payment Required {"code":"insufficient_balance"}`, "账户余额不足（HTTP 402）"},
+		{`unexpected failure`, "失败，详见运行记录"},
+	} {
+		run := store.ReviewRun{ID: 42, Status: "failed", OCROutputPath: path, ErrorMessage: log + tc.failure + `
+[ocr] Session: private
+Error: review failed: all 2 file review(s) failed — check your LLM configuration and API key`}
+		text := notificationText(run, store.GitHost{})
+		if !strings.Contains(text, tc.want+"（运行 #42）") || strings.Contains(text, "private") || strings.Contains(text, "127.0.0.1") {
+			t.Errorf("%s: %s", tc.want, text)
+		}
+	}
+}
+
+func TestGenericFailureIgnoresToolTraces(t *testing.T) {
+	path := t.TempDir() + "/result.json"
+	if err := os.WriteFile(path, []byte(`{"status":"failed","message":"Review failed: 0 finding(s); 1 of 1 selected item(s) failed."}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	run := store.ReviewRun{ID: 42, Status: "failed", OCROutputPath: path, ErrorMessage: `ocr review: [ocr] 1 file(s) changed
+[ocr]   ▶ code_search search_text=receiveTimeout
+[ocr]   ▶ code_search search_text=invalid_api_key
+[ocr]   ▶ file_read path=HTTP 403
+Error: review failed: all 1 file review(s) failed — check your LLM configuration and API key`}
+	if got := runFailureReason(run); got != "OCR 审查失败，详见运行记录" {
+		t.Fatal(got)
+	}
+}

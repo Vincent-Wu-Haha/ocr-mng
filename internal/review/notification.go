@@ -23,23 +23,7 @@ func expandMessage(run store.ReviewRun, host store.GitHost, published *ocr.Resul
 	link := fmt.Sprintf("%s/%s/%s/%s/%d", strings.TrimRight(host.WebBaseURL, "/"), url.PathEscape(run.RepoOwner), url.PathEscape(run.RepoName), route, run.PRNumber)
 	var reason, resultText string
 	if run.Status == "failed" {
-		message := run.ErrorMessage
-		// For partial reviews the CLI often puts the actual cause only in JSON.
-		if run.OCROutputPath != "" && (strings.HasPrefix(message, "incomplete automatic review") || strings.HasPrefix(message, "ocr review")) {
-			var result ocr.Result
-			if data, err := os.ReadFile(run.OCROutputPath); err == nil && json.Unmarshal(data, &result) == nil {
-				var detail strings.Builder
-				// CLI stderr includes tool arguments and source text. Prefer the structured failure.
-				detail.WriteString(result.Message)
-				for _, warning := range result.Warnings.Actionable() {
-					detail.WriteString("\n" + warning.Message)
-				}
-				if cause := strings.TrimSpace(detail.String()); cause != "" && message != "ocr review: budget exceeded" {
-					message = "ocr review: " + cause
-				}
-			}
-		}
-		reason = failureReason(message)
+		reason = runFailureReason(run)
 		resultText = fmt.Sprintf("审查失败，%s（运行 #%d）。", reason, run.ID)
 	}
 	state, count, summary := "审查失败", "—", ""
@@ -75,6 +59,31 @@ func expandMessage(run store.ReviewRun, host store.GitHost, published *ocr.Resul
 		}
 	}
 	return strings.NewReplacer("{result}", resultText, "{reason}", reason, "{run}", fmt.Sprint(run.ID), "{repo}", run.RepoDisplay(), "{pr}", fmt.Sprint(run.PRNumber), "{status}", state, "{link}", link, "{count}", count, "{summary}", summary)
+}
+
+func runFailureReason(run store.ReviewRun) string {
+	message := run.ErrorMessage
+	isOCR := strings.HasPrefix(message, "incomplete automatic review") || strings.HasPrefix(message, "ocr review")
+	if !isOCR || message == "ocr review: budget exceeded" || run.OCROutputPath == "" {
+		return failureReason(message)
+	}
+	var result ocr.Result
+	data, err := os.ReadFile(run.OCROutputPath)
+	if err != nil || json.Unmarshal(data, &result) != nil {
+		return failureReason(message)
+	}
+	// A partial review may explain the failure only in a warning. Keep each
+	// diagnosis paired with its own HTTP status, even across multiple files.
+	for _, w := range result.Warnings.Actionable() {
+		if cause := failureDetail(strings.ToLower(w.Message)); cause != "" {
+			return "OCR 审查时" + cause
+		}
+	}
+	if cause := failureDetail(strings.ToLower(result.Message)); cause != "" {
+		return "OCR 审查时" + cause
+	}
+	// On total failure the JSON message may contain only a count.
+	return failureReason(message)
 }
 
 func notificationText(run store.ReviewRun, host store.GitHost) string {

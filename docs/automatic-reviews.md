@@ -22,9 +22,9 @@ An enabled Feishu destination receives one message with the total, additions, de
 
 ## Timeouts and rate limits
 
-The Docker image builds OCR v1.14.12 from a pinned commit. For standalone Linux deployments, run `GOOS=linux GOARCH=amd64 scripts/build-ocr-no-retry.sh bin/ocr` and point the manager or its wrapper at that binary. The stock CLI has its own SDK retries. Rebuild and run `python3 scripts/test-ocr-no-retry.py bin/ocr` on the target platform when upgrading. This test reviews a tiny temporary repository against a loopback endpoint with dummy credentials.
+The Docker image builds OCR v1.14.12 from a pinned commit. For standalone Linux deployments, run `GOOS=linux GOARCH=amd64 scripts/build-ocr.sh bin/ocr` and point the manager or its wrapper at that binary. The stock CLI has its own SDK retries. Rebuild and run `python3 scripts/test-ocr-retry.py bin/ocr` on the target platform when upgrading. This test reviews a tiny temporary repository against a loopback endpoint with dummy credentials.
 
-Network timeouts and HTTP 408, 429 and 504 end that model request immediately. Other transient errors retain the SDK policy. Independent file groups can still run. A failed automatic review does not requeue on the next poll for the same head.
+For TCP or proxy connection timeouts and TLS handshake timeouts, the SDK can retry twice with backoff within the same model request. Cancellation and the SDK's existing retry budget still apply. No whole review is replayed. Other timeouts, including waiting for a model response, and HTTP 401, 402, 403, 408, 429 and 504 stop that request immediately. Other transient errors retain the SDK policy. Independent file groups can still run. A failed automatic review does not requeue on the next poll for the same head.
 
 ## Skips and failure alerts
 
@@ -32,7 +32,7 @@ To exclude an entire PR, check that it has no pending or running reviews and sto
 
 Merged and closed PRs end as **Skipped**. A queued automatic review overtaken by a push or a review whose head or target branch changed before publication ends as **Superseded**. Neither outcome sends a Feishu message or advances the successful diff base. The next poll can queue a new head. Previous run history is preserved.
 
-A failed API request alone does not prove that a PR was closed. Failure alerts include the run number and a short diagnosis when recognized. Raw API responses, code and CLI logs stay out of chat. For unknown errors, inspect the run detail page. Custom root messages without a result or reason field receive a diagnosis on a new line.
+A failed API request alone does not prove that a PR was closed. Failure alerts include the run number and a short diagnosis when recognized. A generic OCR summary no longer hides a specific model error. Alerts distinguish connection and TLS timeouts, authentication, billing, quota and rate limits when the provider supplies the cause. Raw API responses, code and CLI logs stay out of chat. For unknown errors, inspect the run detail page. Custom root messages without a result or reason field receive a diagnosis on a new line.
 
 ## Open PRs and backfills
 
