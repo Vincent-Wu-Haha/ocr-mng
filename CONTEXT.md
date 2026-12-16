@@ -105,7 +105,7 @@ Open Code Review が LLM エンドポイントと話す API 方言。取りう�
 _Avoid_: Protocol（単独・曖昧）, API 種別, wire format
 
 **Provider Model Sync**:
-Registered LLM Provider 編集画面を開くたび（および「再同期」POST）、接続先 HTTP API からモデル識別子一覧を取得して台帳を即時同期する。Review Manager が LLM Protocol に応じてプロバイダー API を直接 GET する（OCR CLI は使わない）。接続情報の解決は LLM Connection Test と同じ（フォーム上の未保存値を優先し、API キーは欄に値があればそれ、空なら保存済みキー）。API Base URL または API キーが無いときは同期をスキップし、手動登録セクションのみ表示する（builtin の OCR 既定 URL は使わない）。取得成功時は API 一覧に対して次を行う: 台帳に無い名前を `source=api`・`enabled=false`・`is_new=true` で INSERT（UI に **New!!** 付与）。既存 `source=manual` 行が API に同名（大文字小文字無視）であれば `source=api` に昇格（`enabled` は保持、New!! は付けない）。`source=api` 行が API 一覧から消えたら DELETE し、参照している LLM Rotation Set からも当該組を除去する（Global が空になることは許容）。同期失敗時は台帳を変更せずエラーを表示する。変更があったときだけ「N 件追加・M 件削除（New!! K 件）」を表示する。0 件追加・0 件削除のときはメッセージを出さない。
+Registered LLM Provider 編集画面は保存済みの台帳を表示する。「再同期」POST でのみ、接続先 HTTP API からモデル識別子一覧を取得して台帳を即時同期する。Review Manager が LLM Protocol に応じてプロバイダー API を直接 GET する（OCR CLI は使わない）。接続情報の解決は LLM Connection Test と同じ（フォーム上の未保存値を優先し、API キーは欄に値があればそれ、空なら保存済みキー）。API Base URL または API キーが無いときは同期をスキップし、手動登録セクションのみ表示する（builtin の OCR 既定 URL は使わない）。取得成功時は API 一覧に対して次を行う: 台帳に無い名前を `source=api`・`enabled=false`・`is_new=true` で INSERT（UI に **New!!** 付与）。既存 `source=manual` 行が API に同名（大文字小文字無視）であれば `source=api` に昇格（`enabled` は保持、New!! は付けない）。`source=api` 行が API 一覧から消えたら DELETE し、参照している LLM Rotation Set からも当該組を除去する（Global が空になることは許容）。同期失敗時は台帳を変更せずエラーを表示する。変更があったときだけ「N 件追加・M 件削除（New!! K 件）」を表示する。0 件追加・0 件削除のときはメッセージを出さない。
 _Avoid_: モデル一覧 API, Provider Model Discovery（旧称）, models endpoint（実装名）
 
 **LLM Connection Test**:

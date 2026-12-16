@@ -319,7 +319,7 @@ func TestResolveConnectionTestModelInvalid(t *testing.T) {
 	}
 }
 
-func TestLLMProviderEditSyncsModels(t *testing.T) {
+func TestLLMProviderEditAndSaveWithoutRemoteRequests(t *testing.T) {
 	st, err := store.Open(t.TempDir()+"/rm.db", []byte("01234567890123456789012345678901"))
 	if err != nil {
 		t.Fatal(err)
@@ -328,15 +328,8 @@ func TestLLMProviderEditSyncsModels(t *testing.T) {
 	ctx := context.Background()
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/models" {
-			t.Fatalf("path %q", r.URL.Path)
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"data": []map[string]string{
-				{"id": "gpt-4"},
-				{"id": "gpt-3.5-turbo"},
-			},
-		})
+		t.Errorf("editing or saving contacted the provider: %s %s", r.Method, r.URL.Path)
+		w.WriteHeader(http.StatusServiceUnavailable)
 	}))
 	t.Cleanup(srv.Close)
 
@@ -353,23 +346,54 @@ func TestLLMProviderEditSyncsModels(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if _, err := st.SyncLLMProviderModels(ctx, pid, []string{"cached-model"}); err != nil {
+		t.Fatal(err)
+	}
+
 	s := &Server{store: st}
-	req := httptest.NewRequest(http.MethodGet, "/llm-providers/"+strconv.FormatInt(pid, 10)+"/edit", nil)
-	req.SetPathValue("id", strconv.FormatInt(pid, 10))
+	id := strconv.FormatInt(pid, 10)
+	path := "/llm-providers/" + id
+	req := httptest.NewRequest(http.MethodGet, path+"/edit", nil)
+	req.SetPathValue("id", id)
 	rec := httptest.NewRecorder()
 	s.llmProviderEdit(rec, req)
-	if rec.Code != 200 {
-		t.Fatalf("status %d body %s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusOK {
+		t.Fatalf("edit status %d", rec.Code)
 	}
 	body := rec.Body.String()
-	if !strings.Contains(body, "gpt-3.5-turbo") {
-		t.Fatalf("expected synced model in api section: %s", body)
+	if !strings.Contains(body, "gpt-4") || !strings.Contains(body, "cached-model") {
+		t.Fatal("expected both manual and cached API models")
 	}
-	if !strings.Contains(body, "New!!") {
-		t.Fatalf("expected New!! badge: %s", body)
+	if !strings.Contains(body, `formaction="`+path+`/models/resync"`) {
+		t.Fatal("expected a manual sync button")
 	}
 	if strings.Contains(body, "sk-test") {
 		t.Fatal("api key leaked")
+	}
+
+	form := url.Values{
+		"name":         {"P"},
+		"provider_key": {"openai"},
+		"kind":         {"custom"},
+		"api_base_url": {srv.URL + "/fixed/v1"},
+		"protocol":     {"openai"},
+		"enabled":      {"on"},
+		"api_key":      {""},
+	}
+	req = httptest.NewRequest(http.MethodPost, path, strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.SetPathValue("id", id)
+	rec = httptest.NewRecorder()
+	s.llmProviderUpdate(rec, req)
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/llm-providers?flash=updated" {
+		t.Fatalf("save returned %d redirect %q", rec.Code, rec.Header().Get("Location"))
+	}
+	updated, err := st.GetLLMProvider(ctx, pid)
+	if err != nil || updated.APIBaseURL != form.Get("api_base_url") {
+		t.Fatalf("updated URL %q, err %v", updated.APIBaseURL, err)
+	}
+	if key, err := st.LLMProviderAPIKey(ctx, pid); err != nil || key != "sk-test" {
+		t.Fatalf("stored API key was not preserved, err %v", err)
 	}
 }
 
@@ -382,6 +406,9 @@ func TestLLMProviderModelsResync(t *testing.T) {
 	ctx := context.Background()
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models" || r.Header.Get("Authorization") != "Bearer sk-test" {
+			t.Error("expected model discovery with the stored key")
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"data": []map[string]string{{"id": "gpt-3.5-turbo"}},
 		})
@@ -403,7 +430,7 @@ func TestLLMProviderModelsResync(t *testing.T) {
 		"kind":         {"custom"},
 		"api_base_url": {srv.URL + "/v1"},
 		"protocol":     {"openai"},
-		"api_key":      {"sk-test"},
+		"api_key":      {""},
 	}
 	req := httptest.NewRequest(http.MethodPost, "/llm-providers/"+strconv.FormatInt(pid, 10)+"/models/resync", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -414,7 +441,7 @@ func TestLLMProviderModelsResync(t *testing.T) {
 		t.Fatalf("status %d body %s", rec.Code, rec.Body.String())
 	}
 	body := rec.Body.String()
-	if !strings.Contains(body, "gpt-3.5-turbo") {
+	if !strings.Contains(body, "gpt-3.5-turbo") || !strings.Contains(body, "New!!") {
 		t.Fatalf("expected synced model: %s", body)
 	}
 }
@@ -440,7 +467,7 @@ func TestLLMProviderEditSyncSkippedWithoutURL(t *testing.T) {
 	rec := httptest.NewRecorder()
 	s.llmProviderEdit(rec, req)
 	body := rec.Body.String()
-	if !strings.Contains(body, "API Base URL") && !strings.Contains(body, "API key") {
+	if !strings.Contains(body, s.page(req, "page.edit_llm_provider").L.T("llm.sync_unavailable_hint")) {
 		t.Fatalf("expected sync unavailable hint: %s", body)
 	}
 }

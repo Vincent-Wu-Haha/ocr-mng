@@ -177,7 +177,7 @@ var en = map[string]string{
 	"llm.models":                              "Models",
 	"llm.api_models":                          "API models",
 	"llm.manual_models":                       "Manual models",
-	"llm.api_models_none":                     "No models from the API.",
+	"llm.api_models_none":                     "No API models saved. Select Resync to fetch the model list.",
 	"llm.manual_models_none":                  "No manual models.",
 	"llm.manual_add":                          "Add model manually",
 	"llm.manual_add_hint":                     "Only names not in the API list can be added here.",

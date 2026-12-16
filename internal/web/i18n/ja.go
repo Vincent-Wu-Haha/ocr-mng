@@ -177,7 +177,7 @@ var ja = map[string]string{
 	"llm.models":                              "モデル",
 	"llm.api_models":                          "API モデル",
 	"llm.manual_models":                       "手動登録モデル",
-	"llm.api_models_none":                     "API から取得したモデルはありません。",
+	"llm.api_models_none":                     "保存済みの API モデルはありません。「再同期」でモデル一覧を取得できます。",
 	"llm.manual_models_none":                  "手動登録モデルはありません。",
 	"llm.manual_add":                          "手動でモデルを追加",
 	"llm.manual_add_hint":                     "API 一覧に無いモデル名だけ追加できます。",

@@ -1,10 +1,11 @@
 # Provider Model Sync
 
-Registered LLM Model の正本を「手動追加＋任意の一覧取得」から「ページ開き時の API 同期メイン＋手動サブ」へ移す。
+Registered LLM Model の正本を「手動追加＋任意の一覧取得」から「明示的な API 同期＋手動追加」へ移す。
 
 ## 決定
 
-- プロバイダー編集画面の GET と「再同期」POST で、接続先 models API を叩き、結果を **即時に台帳へ反映**する。
+- プロバイダー編集画面の GET は保存済みの台帳を読み込む。接続先の障害時も URL や API キーを修正できるようにする。
+- 「再同期」POST でのみ、接続先 models API を叩き、結果を **即時に台帳へ反映**する。
 - 台帳行に `source`（`api` | `manual`）と `is_new` を持つ。既存行はマイグレーションで `manual`。
 - `api` 行: 新規は `enabled=false` + **New!!**（`is_new`）。有効化保存で `is_new` クリア。削除 UI なし。
 - `manual` 行: 手動追加のみ。名前編集・削除可。API 一覧に存在する名前は追加拒否。
@@ -13,6 +14,7 @@ Registered LLM Model の正本を「手動追加＋任意の一覧取得」か�
 
 ## Considered Options
 
+- 編集画面を開くたびに同期する（当初の方式）。接続先が応答しないと編集開始まで最大 30 秒待たされ、画面を開くだけで台帳や Rotation が変わり得るため廃止。
 - 一覧取得は任意 POST のみ・台帳は変えない（旧 Provider Model Discovery）
 - 同期は表示のみで保存時に反映
 - API 行も手動削除可能
