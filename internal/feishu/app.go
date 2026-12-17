@@ -24,6 +24,8 @@ type App struct {
 type Route struct {
 	AppID, ChatID, MemberID                         string
 	ArchitectureMemberID                            string `json:",omitempty"`
+	ReviewerID                                      string `json:",omitempty"`
+	SecondReviewerID                                string `json:",omitempty"`
 	Enabled, OnSuccess, OnFailure, Thread, ByAuthor bool
 	Message, Reply                                  string
 }
@@ -50,7 +52,8 @@ func (r Route) Validate() error {
 	if r.ByAuthor && r.MemberID != "" {
 		return errors.New("按提交作者通知时不能同时指定固定成员")
 	}
-	if (r.MemberID != "" || r.ArchitectureMemberID != "") && r.ChatID == "" {
+	hasReviewer := r.ReviewerID != "" || r.SecondReviewerID != ""
+	if (r.MemberID != "" || r.ArchitectureMemberID != "" || hasReviewer) && r.ChatID == "" {
 		return errors.New("指定成员时请选择目标群")
 	}
 	if r.MemberID != "" && !validMember.MatchString(r.MemberID) {
@@ -59,7 +62,15 @@ func (r Route) Validate() error {
 	if r.ArchitectureMemberID != "" && !validMember.MatchString(r.ArchitectureMemberID) {
 		return errors.New("架构负责人 Open ID 应以 ou_ 开头")
 	}
-	if !r.OnFailure && !r.OnSuccess && r.Enabled {
+	for _, id := range []string{r.ReviewerID, r.SecondReviewerID} {
+		if id != "" && !validMember.MatchString(id) {
+			return errors.New("仓库负责人 Open ID 应以 ou_ 开头")
+		}
+	}
+	if r.ReviewerID != "" && r.ReviewerID == r.SecondReviewerID {
+		return errors.New("两位仓库负责人不能是同一人")
+	}
+	if !r.OnFailure && !r.OnSuccess && !hasReviewer && r.Enabled {
 		return errors.New("请至少选择一种触发条件")
 	}
 	if r.Enabled && (!validApp.MatchString(r.AppID) || r.ChatID == "") {
@@ -209,12 +220,12 @@ func (c *client) authorID(ctx context.Context, email string, ids map[string]stri
 		}
 		users := resp.Data.Users
 		if len(users) != 1 || !strings.EqualFold(users[0].Email, email) {
-			return "", errors.New("邮箱未唯一匹配")
+			return "", errAuthorNotMatched
 		}
 		id = users[0].ID
 	}
 	if !validMember.MatchString(id) {
-		return "", errors.New("未找到有效成员")
+		return "", errAuthorInvalid
 	}
 	return id, nil
 }

@@ -91,6 +91,8 @@ func (s *Server) feishuPage(w http.ResponseWriter, r *http.Request) {
 				row.Route.ChatID = ""
 				row.Route.MemberID = ""
 				row.Route.ArchitectureMemberID = ""
+				row.Route.ReviewerID = ""
+				row.Route.SecondReviewerID = ""
 			}
 		}
 		if row.ID == selected {
@@ -196,20 +198,36 @@ func (s *Server) feishuRoute(w http.ResponseWriter, r *http.Request) {
 	route := feishu.Route{
 		AppID: app.ID, ChatID: value("chat"), MemberID: value("member"),
 		ArchitectureMemberID: value("architecture_member"),
+		ReviewerID:           value("reviewer"),
+		SecondReviewerID:     value("second_reviewer"),
 		ByAuthor:             on("by_author"), Enabled: on("enabled"), Thread: on("thread"),
 		OnSuccess: on("success"), OnFailure: on("failure"), Message: value("message"), Reply: value("reply"),
 	}
 	// Older pages omit the new field. Do not drop a configured recipient when
 	// saving unrelated options, or carry the ID across groups or applications.
-	var previous string
+	var previous, previousReviewer, previousSecond string
 	if saved := cfg.Route; saved != nil && saved.AppID == app.ID {
 		previous = saved.ArchitectureMemberID
+		previousReviewer, previousSecond = saved.ReviewerID, saved.SecondReviewerID
+		if saved.ChatID == route.ChatID {
+			if !r.PostForm.Has("reviewer") {
+				route.ReviewerID = previousReviewer
+			}
+			if !r.PostForm.Has("second_reviewer") {
+				route.SecondReviewerID = previousSecond
+			}
+		}
 		if !r.PostForm.Has("architecture_member") && saved.ChatID == route.ChatID {
 			route.ArchitectureMemberID = previous
 		}
 	}
 	if r.PostForm.Has("previous_architecture_member") && value("previous_architecture_member") != previous {
 		http.Error(w, "架构负责人已变更，请刷新后重新配置", http.StatusConflict)
+		return
+	}
+	if (r.PostForm.Has("previous_reviewer") && value("previous_reviewer") != previousReviewer) ||
+		(r.PostForm.Has("previous_second_reviewer") && value("previous_second_reviewer") != previousSecond) {
+		http.Error(w, "仓库负责人已变更，请刷新后重新配置", http.StatusConflict)
 		return
 	}
 	if route.ByAuthor {

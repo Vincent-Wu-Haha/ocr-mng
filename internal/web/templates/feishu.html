@@ -35,6 +35,9 @@
 .fs .grid select {margin:0;width:100%;text-overflow:ellipsis}
 .fs .labels {color:#56647c;background:#f5f7fb;font-size:.86rem;padding:.6rem 1.2rem}
 .fs .binding {padding:1.1rem 1.2rem;border-top:1px solid #e3e8f0;scroll-margin-top:1rem}
+.fs .reviewers {display:flex;align-items:center;gap:1rem;flex-wrap:wrap;margin-top:.85rem;padding:.7rem 0;border-top:1px dashed #e1e6ef;font-size:.9rem}
+.fs .reviewers label {display:flex;gap:.5rem;align-items:center;white-space:nowrap;margin:0;font-weight:500;min-width:0}
+.fs .reviewers select {margin:0;width:10rem;max-width:100%;min-width:0}
 .fs .binding.current {box-shadow:inset 3px 0 #2563eb}
 .fs .binding fieldset {border:0;min-width:0;margin:0;padding:0}
 .fs .binding :is(summary,.caption) {color:#285ba9;font-size:.88rem;font-weight:500}
@@ -54,6 +57,8 @@
 .fs .sample h2 {margin-bottom:.4rem}
 @media(max-width:880px){
 .fs .cols{grid-template-columns:1fr}
+.fs .reviewers{display:grid;grid-template-columns:1fr;gap:.55rem}
+.fs .reviewers select{width:100%}
 .fs .grid{grid-template-columns:minmax(0,1fr) auto}
 .fs .labels{display:none}
 .fs .grid .identity,.fs .grid .choice{grid-column:1/-1}
@@ -66,6 +71,7 @@
 <div class="fs">
 <h1>飞书通知</h1>
 {{if .WebhookHostID}}<p class="notice">已开启 Gitea 人工审查通知接收端（主机 #{{.WebhookHostID}}，<code>POST /webhooks/gitea</code>）。已启用且按作者通知的仓库收到新评论或审查时，机器人会在所选群里 @ 提交作者，附评论和 PR 链接。群内所有成员可见。未匹配到群成员时不发送。</p>{{end}}
+<p class="hint">新建 PR 或向开放 PR 追加提交时（含草稿），机器人会分别私聊仓库负责人，请他们审查代码。提交作者本人不接收提醒。可选一至两人，全部留空即关闭私聊。</p>
 <p class="hint">默认按提交作者邮箱匹配群成员。勾选“审查完成”并指定架构负责人后，新发布的服务端架构问题只 @ 架构负责人，普通问题按常规设置提醒。两类问题同时出现时，在同一条消息中分行提醒，同一人只 @ 一次。未指定负责人时，所有问题均按常规设置提醒。</p>
 {{if .Flash}}<p role="status" class="card ok">{{.Flash}}</p>{{end}}
 <details class="card" {{if not .AppID}}open{{end}}>
@@ -110,6 +116,11 @@
 <label class="toggle"><input aria-label="启用 {{.Name}} 的通知" type="checkbox" name="enabled" {{checked .Route.Enabled}} {{if not $.AppID}}disabled{{end}}> <span class="caption">启用通知</span></label>
 <button class="save" type="submit" aria-label="保存仓库配置 · {{.Name}}">保存</button>
 </div>
+<div class="reviewers">
+<strong>仓库负责人 · 私聊</strong>
+<label>负责人一<select class="reviewerOne" disabled aria-label="{{.Name}} 仓库负责人一"><option>请先选择群</option></select></label>
+<label>负责人二<select class="reviewerTwo" disabled aria-label="{{.Name}} 仓库负责人二"><option>请先选择群</option></select></label>
+</div>
 <div class="below">
 <span class="status {{if .Route.Enabled}}ok{{end}}">{{if .Legacy}}普通群机器人{{else if .Mismatch}}需重新绑定{{else if .Route.Enabled}}已启用{{else if .Saved}}已关闭{{else}}未配置{{end}}</span>
 <span class="msg" role="status"></span>
@@ -132,6 +143,10 @@
 <details class="manual" {{if not $.AppID}}open{{end}}><summary>查看或手动填写 ID</summary>
 <label>群 ID<input name="chat" value="{{.Route.ChatID}}" placeholder="oc_…" pattern="oc_[a-zA-Z0-9_\-]+"></label>
 <label class="fixedID" {{if .Route.ByAuthor}}hidden{{end}}>成员 Open ID<input name="member" value="{{.Route.MemberID}}" placeholder="ou_…" pattern="ou_[a-zA-Z0-9_\-]+"></label>
+<input type="hidden" name="previous_reviewer" value="{{.Route.ReviewerID}}">
+<input type="hidden" name="previous_second_reviewer" value="{{.Route.SecondReviewerID}}">
+<label>仓库负责人一 Open ID<input name="reviewer" value="{{.Route.ReviewerID}}" placeholder="留空不提醒" pattern="ou_[a-zA-Z0-9_\-]+"></label>
+<label>仓库负责人二 Open ID<input name="second_reviewer" value="{{.Route.SecondReviewerID}}" placeholder="留空不提醒" pattern="ou_[a-zA-Z0-9_\-]+"></label>
 <input type="hidden" name="previous_architecture_member" value="{{.Route.ArchitectureMemberID}}">
 <label>架构负责人 Open ID<input name="architecture_member" value="{{.Route.ArchitectureMemberID}}" placeholder="留空按常规设置提醒" pattern="ou_[a-zA-Z0-9_\-]+"></label>
 </details>
@@ -193,6 +208,7 @@
    const byAuthor=field('by_author'),chat=field('chat'),member=field('member'),enabled=field('enabled');
    const groups=get('groups'),people=get('people'),msg=get('msg'),save=get('save');
    const architects=get('architects'),architecture=field('architecture_member');
+   const reviewers=[[get('reviewerOne'),field('reviewer')],[get('reviewerTwo'),field('second_reviewer')]];
    const named=(select,input)=>select.value && select.value===input.value ? select.selectedOptions[0].text : input.value;
    function say(text,error=false){
      msg.classList.toggle('error',error);
@@ -220,7 +236,7 @@
    }
    let generation=0;
    function resetMembers(label){
-     for(const select of [people,architects]){
+     for(const select of [people,architects,...reviewers.map(([select])=>select)]){
        select.disabled=true;
        select.replaceChildren(new Option(label,''));
      }
@@ -239,7 +255,8 @@
        if(request!==generation || group!==chat.value)return;
        const missing=fill(people,member,members,'不 @ 成员');
        const missingArchitect=fill(architects,architecture,members,'按常规设置提醒');
-       if(missingArchitect || (!byAuthor.checked && missing))say('该成员不在当前列表中，请重新选择。',true);
+       const missingReviewer=reviewers.map(([select,input])=>fill(select,input,members,'未设置')).some(Boolean);
+       if(missingReviewer || missingArchitect || (!byAuthor.checked && missing))say('该成员不在当前列表中，请重新选择。',true);
        else if(!members.length)say('没有可选成员，请检查机器人权限。',true);
      }catch(err){
        if(request!==generation || group!==chat.value)return;
@@ -251,6 +268,7 @@
    function switchGroup(id){
      chat.value=id;
      member.value=architecture.value='';
+     for(const [,input] of reviewers)input.value='';
      groups.value=id;
      loadMembers();
    }
@@ -260,6 +278,7 @@
      generation++;
      groups.value=chat.value;
      member.value=architecture.value='';
+     for(const [,input] of reviewers)input.value='';
      resetMembers('请先选择群');
    };
    chat.onchange=()=>{if(!chat.value || chat.validity.valid)loadMembers()};
@@ -267,6 +286,10 @@
    member.oninput=()=>{people.value=member.value};
    architects.onchange=()=>{architecture.value=architects.value;preview()};
    architecture.oninput=()=>{architects.value=architecture.value};
+   for(const [select,input] of reviewers){
+     select.onchange=()=>{input.value=select.value};
+     input.oninput=()=>{select.value=input.value};
+   }
    form.addEventListener('input',()=>{
      form.dataset.dirty='true';
      say('有未保存的修改');
@@ -274,7 +297,7 @@
    });
    form.addEventListener('invalid',e=>{
      get('more').open=true;
-     if(e.target===chat||e.target===member||e.target===architecture)get('manual').open=true;
+     if(e.target===chat||e.target===member||e.target===architecture||reviewers.some(([,input])=>input===e.target))get('manual').open=true;
    },true);
    form.onsubmit=async event=>{
      event.preventDefault();
@@ -284,6 +307,12 @@
      }
      if(enabled.checked && architecture.value && !architects.disabled && architects.selectedOptions[0]?.dataset.unmatched){
        say('请重新选择架构负责人，或选择按常规设置提醒。',true);return;
+     }
+     if(field('reviewer').value && field('reviewer').value===field('second_reviewer').value){
+       say('两位仓库负责人不能相同。',true);return;
+     }
+     if(enabled.checked && reviewers.some(([select,input])=>input.value && !select.disabled && select.selectedOptions[0]?.dataset.unmatched)){
+       say('仓库负责人不在目标群，请重新选择。',true);return;
      }
      const body=new URLSearchParams(new FormData(form));
      const fields=form.querySelector('fieldset');
@@ -298,6 +327,7 @@
        get('status').textContent=result.enabled?'已启用':'已关闭';
        get('status').classList.toggle('ok',result.enabled);
        field('previous_architecture_member').value=architecture.value;
+       for(const [,input] of reviewers)field('previous_'+input.name).value=input.value;
        get('replace')?.remove();
        delete form.dataset.dirty;
        say('已保存 · '+(result.enabled?'下次审查生效':'通知已关闭'));
