@@ -354,3 +354,21 @@ func (c *client) deliver(ctx context.Context, r Route, root, reply, runKey strin
 	}
 	return nil
 }
+
+// SendReviewToAuthor posts one group message with a verified mention. Never
+// broadcast human comments if the author cannot be matched to a group member.
+func (a App) SendReviewToAuthor(ctx context.Context, r Route, email, text, key string) error {
+	if !r.Enabled || !r.ByAuthor || r.AppID != a.ID || !validChat.MatchString(r.ChatID) {
+		return errors.New("未启用按提交作者通知")
+	}
+	c, err := a.login(ctx)
+	if err != nil {
+		return err
+	}
+	r.ArchitectureMemberID = ""
+	if err := c.matchRecipients(ctx, &r, email, a.AuthorIDs); err != nil {
+		return err
+	}
+	r.Thread = false
+	return c.deliver(ctx, r, text, "", key, Findings{})
+}

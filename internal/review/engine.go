@@ -29,6 +29,8 @@ type Engine struct {
 	repoLocks  sync.Map   // repoID -> *sync.Mutex
 }
 
+var ErrManualReviewOnly = errors.New("AI reviews paused by RM_MANUAL_REVIEW_ONLY")
+
 type ScheduleRequest struct {
 	RepoID      int64
 	PRNumber    int
@@ -83,6 +85,9 @@ func (e *Engine) RunningReviews() int32 {
 // ScheduleReview persists a pending Review Run, or no-ops when one is already active.
 // Note: no max pending depth; monitor SQLite size in ops if the queue backs up.
 func (e *Engine) ScheduleReview(ctx context.Context, req ScheduleRequest) error {
+	if e.cfg.ManualReviewOnly {
+		return ErrManualReviewOnly
+	}
 	if req.BaseRef == "" {
 		repo, err := e.store.GetRepo(ctx, req.RepoID)
 		if err != nil {
@@ -116,6 +121,9 @@ func (e *Engine) ScheduleReview(ctx context.Context, req ScheduleRequest) error 
 }
 
 func (e *Engine) Run(ctx context.Context) {
+	if e.cfg.ManualReviewOnly {
+		e.log.Info("manual review only: repository polling and AI review dispatch paused")
+	}
 	const interrupted = "interrupted: process restarted while review was in progress"
 	if n, err := e.store.FailInterruptedReviewRuns(ctx, interrupted); err != nil {
 		e.log.Error("recover interrupted reviews", "err", err)
@@ -157,6 +165,9 @@ const dispatchTimeout = 30 * time.Second
 func (e *Engine) Dispatch(ctx context.Context) { e.tryDispatch(ctx) }
 
 func (e *Engine) Backfill(ctx context.Context, items []store.Revision) error {
+	if e.cfg.ManualReviewOnly {
+		return ErrManualReviewOnly
+	}
 	for _, item := range items {
 		repo, _, _, pr, base, err := e.fetchPR(ctx, item.RepoID, item.Number)
 		if err != nil {
@@ -174,6 +185,9 @@ func (e *Engine) Backfill(ctx context.Context, items []store.Revision) error {
 }
 
 func (e *Engine) tryDispatch(parent context.Context) {
+	if e.cfg.ManualReviewOnly {
+		return
+	}
 	e.dispatchMu.Lock()
 	defer e.dispatchMu.Unlock()
 
@@ -205,6 +219,9 @@ func (e *Engine) tryDispatch(parent context.Context) {
 }
 
 func (e *Engine) pollAll(ctx context.Context) {
+	if e.cfg.ManualReviewOnly {
+		return
+	}
 	repos, err := e.store.ListRepos(ctx)
 	if err != nil {
 		e.log.Error("list repos", "err", err)

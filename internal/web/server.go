@@ -2,12 +2,14 @@ package web
 
 import (
 	"crypto/subtle"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
 
+	"github.com/jo3qma/ocr-mng/internal/config"
 	"github.com/jo3qma/ocr-mng/internal/ocr"
 	"github.com/jo3qma/ocr-mng/internal/review"
 	"github.com/jo3qma/ocr-mng/internal/store"
@@ -16,19 +18,23 @@ import (
 )
 
 type Server struct {
-	adminUser string
-	adminPass string
-	store     *store.Store
-	engine    *review.Engine
-	ocrBinary string
-	dataDir   string
+	GiteaWebhook     config.GiteaWebhook
+	ManualReviewOnly bool
+	adminUser        string
+	adminPass        string
+	store            *store.Store
+	engine           *review.Engine
+	ocrBinary        string
+	dataDir          string
 }
 
 type page struct {
-	Title string
-	Flash string
-	Lang  string
-	L     i18n.Localizer
+	ManualReviewOnly bool
+	WebhookHostID    int64
+	Title            string
+	Flash            string
+	Lang             string
+	L                i18n.Localizer
 
 	FlashType     string
 	FlashTitle    string
@@ -53,7 +59,7 @@ func (s *Server) pageLayout(r *http.Request, titleKey, nav string) page {
 func (s *Server) page(r *http.Request, titleKey string) page {
 	gs, _ := s.store.GetGlobalSettings(r.Context())
 	loc := i18n.New(gs.UILanguage)
-	p := page{Lang: gs.UILanguage, L: loc, Title: loc.T(titleKey)}
+	p := page{ManualReviewOnly: s.ManualReviewOnly, WebhookHostID: s.GiteaWebhook.HostID, Lang: gs.UILanguage, L: loc, Title: loc.T(titleKey)}
 	name := r.URL.Query().Get("deleted_repo")
 	fk := r.URL.Query().Get("flash")
 	bannerKey := fk
@@ -82,6 +88,9 @@ func New(adminUser, adminPass string, st *store.Store, engine *review.Engine, oc
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
+	if s.GiteaWebhook.Secret != "" && s.GiteaWebhook.HostID > 0 {
+		mux.HandleFunc("POST /webhooks/gitea", s.giteaWebhook)
+	}
 	static := staticHandler()
 	mux.Handle("GET /static/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.auth(func(w http.ResponseWriter, r *http.Request) { static.ServeHTTP(w, r) })(w, r)
@@ -463,6 +472,10 @@ func (s *Server) repoManualReview(w http.ResponseWriter, r *http.Request) {
 		PRNumber:    prNumber,
 		TriggerKind: "manual",
 	})
+	if errors.Is(err, review.ErrManualReviewOnly) {
+		http.Error(w, s.page(r, "page.runs").L.T("review.manual_only"), http.StatusConflict)
+		return
+	}
 	flash := "queued"
 	if err != nil {
 		slog.ErrorContext(r.Context(), "manual schedule review failed", "repo_id", id, "pr_number", prNumber, "err", err)

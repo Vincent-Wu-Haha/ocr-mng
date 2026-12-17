@@ -39,6 +39,8 @@ func main() {
 	go engine.Run(ctx)
 
 	srv := web.New(cfg.AdminUser, cfg.AdminPassword, st, engine, cfg.OCRBinary, cfg.DataDir)
+	srv.GiteaWebhook = cfg.GiteaWebhook
+	srv.ManualReviewOnly = cfg.ManualReviewOnly
 	httpServer := &http.Server{
 		Addr:    cfg.ListenAddr,
 		Handler: srv.Handler(),

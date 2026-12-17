@@ -146,3 +146,11 @@ CREATE TABLE IF NOT EXISTS review_exclusions (
     pr_number INTEGER NOT NULL CHECK (pr_number > 0),
     PRIMARY KEY (repo_id, pr_number)
 );
+
+-- A NULL lease marks a sent notification. Only the event key is retained.
+CREATE TABLE IF NOT EXISTS webhook_deliveries (
+    repo_id INTEGER NOT NULL REFERENCES repos(id) ON DELETE CASCADE,
+    event_key TEXT NOT NULL,
+    lease_until REAL,
+    PRIMARY KEY (repo_id, event_key)
+) WITHOUT ROWID;

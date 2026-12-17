@@ -3,11 +3,13 @@ package web
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"time"
 
+	"github.com/jo3qma/ocr-mng/internal/review"
 	"github.com/jo3qma/ocr-mng/internal/store"
 )
 
@@ -126,6 +128,10 @@ func (s *Server) openPulls(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 		defer cancel()
 		if err := s.engine.Backfill(ctx, revisions); err != nil {
+			if errors.Is(err, review.ErrManualReviewOnly) {
+				http.Error(w, v.L.T("review.manual_only"), http.StatusConflict)
+				return
+			}
 			slog.WarnContext(ctx, "backfill rejected", "error", err)
 			http.Error(w, v.L.T("pulls.changed"), http.StatusConflict)
 			return

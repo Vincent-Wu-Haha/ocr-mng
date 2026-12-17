@@ -8,6 +8,10 @@ services:
       RM_ADMIN_USER: ${RM_ADMIN_USER:-}
       RM_ENCRYPTION_KEY: ${RM_ENCRYPTION_KEY:-}
       RM_TIMEZONE: ${RM_TIMEZONE:-Asia/Shanghai}
+      RM_MANUAL_REVIEW_ONLY: ${RM_MANUAL_REVIEW_ONLY:-false}
+      RM_GITEA_WEBHOOK_HOST_ID: ${RM_GITEA_WEBHOOK_HOST_ID:-}
+      RM_GITEA_WEBHOOK_SECRET: ${RM_GITEA_WEBHOOK_SECRET:-}
+      RM_GITEA_WEBHOOK_IGNORE_USERS: ${RM_GITEA_WEBHOOK_IGNORE_USERS:-code-review-bot}
     volumes:
       - rm-data:/data
     restart: unless-stopped
