@@ -1,6 +1,7 @@
 package i18n
 
 var en = map[string]string{
+	"review.manual_only":   "Human review only (RM_MANUAL_REVIEW_ONLY). AI reviews and backfills are paused.\n当前仅接受人工审查，AI 审查和补审已暂停。",
 	"pulls.title":          "Open PRs",
 	"pulls.preview":        "Preview backfill",
 	"pulls.confirm":        "Queue reviews",

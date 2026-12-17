@@ -46,6 +46,17 @@ docker compose up -d --build
 
 修改后重启管理服务。使用 Docker Compose 时，修改 `.env` 后运行 `docker compose up -d`。历史记录按新时区显示，数据库仍以 UTC 保存时间。
 
+## 不使用模型时接收人工审查
+
+1. 注册 Gitea 主机和仓库，保留读取 PR 与提交的 PAT。启用仓库，在「飞书通知」选择应用、群组和按提交作者通知，勾选启用并保存。应用需要能根据邮箱查到成员，或已有邮箱到 Open ID 的映射。
+2. 设置 `RM_MANUAL_REVIEW_ONLY=true` 暂停轮询、AI 调度、手动 AI 审查与补审。已有排队任务会保留，切回 `false` 重启后继续处理。此开关独立于 Webhook，额度耗尽时也可以保留模型配置。
+3. 设置 `RM_GITEA_WEBHOOK_HOST_ID` 为本机 Gitea 主机编辑地址里的数字 ID，`RM_GITEA_WEBHOOK_SECRET` 为专用随机密钥（至少 32 字节，可用 `openssl rand -hex 32` 生成）。重启服务。未设置密钥时接收端关闭。可通过 `RM_GITEA_WEBHOOK_IGNORE_USERS` 设置逗号分隔的机器人登录名，默认为 `code-review-bot`。
+4. 在受信任的 Gitea 仓库或组织配置[原生 Webhook](https://docs.gitea.com/usage/repository/webhooks/)。通过 TLS 或受保护的私网向服务的 `/webhooks/gitea` 发送 JSON POST，使用上一步的 Secret。只订阅 PR 评论（`pull_request_comment`）和 PR 审查（`pull_request_review`）。不要填写管理账号或 PAT。内网地址须允许 Gitea 投递。测试推送仅验证接收端，不会通知飞书。
+
+通过签名验证后，接收端处理新 PR 评论、提交审查意见、批准和请求修改。忽略普通 Issue、编辑、删除、已识别的机器人和可识别的提交作者自评。不补发历史评论。优先使用事件里的 PR head SHA，旧版事件缺少 SHA 时查询当前开放 PR。按该提交的作者邮箱匹配群成员，与 PR 发起人可能不同。
+
+每次在原群发一条消息，直接 @ 提交作者，附审查人、正文（最多 1500 字）和链接。**群内所有成员都能看到评论**。仅有行内批注且事件没有正文时提示打开 PR 查看。此流程独立于 AI 的成功、失败、话题和架构提醒设置。无法匹配成员或发送失败会记录错误并返回 502，可在 Gitea 重投。已处理的评论按 ID、审查按原始请求摘要在 SQLite 去重，不保存评论正文。服务崩溃时未完成的投递可在一分钟后重投。
+
 ## 飞书话题通知
 
 1. 在[飞书开放平台](https://open.feishu.cn/app)创建企业自建应用，开启机器人能力。为应用申请[发消息](https://open.feishu.cn/document/server-docs/im-v1/message/create)、[读取机器人所在群列表](https://open.feishu.cn/document/server-docs/group/chat/list)和[读取群成员](https://open.feishu.cn/document/server-docs/group/chat-member/get)的权限。发布应用，将机器人加入目标群。
@@ -53,7 +64,7 @@ docker compose up -d --build
 3. 在「仓库通知规则」中，每个已登记的仓库独占一行。为每行选择一个目标群和一位可选的群成员。切换群时会清空该行的成员。机器人加入新群后，点「刷新群和成员」即可更新列表。如果无法读取列表，可手动填写群 ID（`oc_`）和该应用下的成员 Open ID（`ou_`）。按需勾选审查完成、审查失败。
 4. 在对应行展开「触发条件、话题和消息预览」编辑群消息和话题回复。可使用 `{repo}`、`{pr}`、`{link}`、`{status}`、`{count}`。未取得问题数时显示 “—”。预览使用示例数据。逐行勾选启用并保存后，规则对后续审查生效。保存一行会保留其他行未保存的编辑，离开页面前请逐行保存。
 
-每次匹配的审查都发送一条新的群消息。开启话题时，机器人使用返回的消息 ID [在话题内回复](https://open.feishu.cn/document/server-docs/im-v1/message/reply)，仅在回复中 @ 选定成员。关闭话题时只发群消息，在群消息中 @。机器人不会改变群的消息模式。系统不附带代码、评论或错误详情。发送失败会记录日志，不改变审查结果。
+每次匹配的审查都发送一条新的群消息。开启话题时，机器人使用返回的消息 ID [在话题内回复](https://open.feishu.cn/document/server-docs/im-v1/message/reply)，仅在回复中 @ 选定成员。关闭话题时只发群消息，在群消息中 @。机器人不会改变群的消息模式。AI 审查通知不附带代码、评论或错误详情。发送失败会记录日志，不改变审查结果。
 
 只需要普通群消息时，也可在仓库编辑页单独填写[群自定义机器人](https://open.feishu.cn/document/client-docs/bot-v3/add-custom-bot)的 Webhook 和可选签名密钥。两种方式互斥，切换前需确认替换配置。
 

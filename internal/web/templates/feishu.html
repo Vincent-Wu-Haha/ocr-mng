@@ -65,6 +65,7 @@
 </style>
 <div class="fs">
 <h1>飞书通知</h1>
+{{if .WebhookHostID}}<p class="notice">已开启 Gitea 人工审查通知接收端（主机 #{{.WebhookHostID}}，<code>POST /webhooks/gitea</code>）。已启用且按作者通知的仓库收到新评论或审查时，机器人会在所选群里 @ 提交作者，附评论和 PR 链接。群内所有成员可见。未匹配到群成员时不发送。</p>{{end}}
 <p class="hint">默认按提交作者邮箱匹配群成员。勾选“审查完成”并指定架构负责人后，新发布的服务端架构问题只 @ 架构负责人，普通问题按常规设置提醒。两类问题同时出现时，在同一条消息中分行提醒，同一人只 @ 一次。未指定负责人时，所有问题均按常规设置提醒。</p>
 {{if .Flash}}<p role="status" class="card ok">{{.Flash}}</p>{{end}}
 <details class="card" {{if not .AppID}}open{{end}}>

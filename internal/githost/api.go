@@ -331,11 +331,18 @@ func (c *Client) do(ctx context.Context, pat, method, url string, payload any) (
 
 // CommitAuthorEmail resolves the exact reviewed revision, even after a new push.
 func (c *Client) CommitAuthorEmail(ctx context.Context, pat, owner, repo, sha string) (string, error) {
+	author, err := c.CommitAuthor(ctx, pat, owner, repo, sha)
+	return author.Email, err
+}
+
+type Author struct{ Email, Login string }
+
+func (c *Client) CommitAuthor(ctx context.Context, pat, owner, repo, sha string) (Author, error) {
 	if len(sha) != 40 && len(sha) != 64 {
-		return "", fmt.Errorf("missing full commit SHA")
+		return Author{}, fmt.Errorf("missing full commit SHA")
 	}
 	if _, err := hex.DecodeString(sha); err != nil {
-		return "", fmt.Errorf("invalid commit SHA")
+		return Author{}, fmt.Errorf("invalid commit SHA")
 	}
 	path := "commits/"
 	if c.kind == "gitea" {
@@ -344,18 +351,19 @@ func (c *Client) CommitAuthorEmail(ctx context.Context, pat, owner, repo, sha st
 	endpoint := fmt.Sprintf("%s/repos/%s/%s/%s%s?stat=false&files=false", c.apiBase, url.PathEscape(owner), url.PathEscape(repo), path, sha)
 	body, err := c.do(ctx, pat, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return "", fmt.Errorf("commit lookup failed")
+		return Author{}, fmt.Errorf("commit lookup failed")
 	}
 	var commit struct {
 		SHA    string
+		Author struct{ Login string }
 		Commit struct{ Author struct{ Email string } }
 	}
 	if json.Unmarshal(body, &commit) != nil || !strings.EqualFold(commit.SHA, sha) {
-		return "", fmt.Errorf("commit identity mismatch")
+		return Author{}, fmt.Errorf("commit identity mismatch")
 	}
 	email := strings.ToLower(strings.TrimSpace(commit.Commit.Author.Email))
 	if addr, err := mail.ParseAddress(email); err != nil || addr.Address != email {
-		return "", fmt.Errorf("invalid author email")
+		return Author{}, fmt.Errorf("invalid author email")
 	}
-	return email, nil
+	return Author{Email: email, Login: commit.Author.Login}, nil
 }

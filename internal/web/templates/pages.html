@@ -80,6 +80,7 @@ dlg.querySelectorAll("a").forEach(function(a){a.addEventListener("click",functio
 })();
 </script>
 <main class="rm-main" id="rm-main">
+{{if .ManualReviewOnly}}<p role="status" class="dads-notification-banner rm-notification-banner" data-style="color-chip" data-type="warning">{{.L.T "review.manual_only"}}</p>{{end}}
 {{end}}
 
 {{define "foot"}}

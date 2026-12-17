@@ -1,6 +1,7 @@
 package i18n
 
 var ja = map[string]string{
+	"review.manual_only":   "手動レビュー専用モード（RM_MANUAL_REVIEW_ONLY）です。AI レビューと一括追加を停止しています。\n当前仅接受人工审查，AI 审查和补审已暂停。",
 	"pulls.title":          "オープン PR",
 	"pulls.preview":        "追加レビューの確認",
 	"pulls.confirm":        "レビューを追加",
