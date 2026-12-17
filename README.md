@@ -51,7 +51,17 @@ docker compose up -d --build
 1. 注册 Gitea 主机和仓库，保留读取 PR 与提交的 PAT。启用仓库，在「飞书通知」选择应用、群组和按提交作者通知，勾选启用并保存。应用需要能根据邮箱查到成员，或已有邮箱到 Open ID 的映射。
 2. 设置 `RM_MANUAL_REVIEW_ONLY=true` 暂停轮询、AI 调度、手动 AI 审查与补审。已有排队任务会保留，切回 `false` 重启后继续处理。此开关独立于 Webhook，额度耗尽时也可以保留模型配置。
 3. 设置 `RM_GITEA_WEBHOOK_HOST_ID` 为本机 Gitea 主机编辑地址里的数字 ID，`RM_GITEA_WEBHOOK_SECRET` 为专用随机密钥（至少 32 字节，可用 `openssl rand -hex 32` 生成）。重启服务。未设置密钥时接收端关闭。可通过 `RM_GITEA_WEBHOOK_IGNORE_USERS` 设置逗号分隔的机器人登录名，默认为 `code-review-bot`。
-4. 在受信任的 Gitea 仓库或组织配置[原生 Webhook](https://docs.gitea.com/usage/repository/webhooks/)。通过 TLS 或受保护的私网向服务的 `/webhooks/gitea` 发送 JSON POST，使用上一步的 Secret。只订阅 PR 评论（`pull_request_comment`）和 PR 审查（`pull_request_review`）。不要填写管理账号或 PAT。内网地址须允许 Gitea 投递。测试推送仅验证接收端，不会通知飞书。
+4. 在受信任的 Gitea 仓库或组织配置[原生 Webhook](https://docs.gitea.com/usage/repository/webhooks/)。通过 TLS 或受保护的私网向服务的 `/webhooks/gitea` 发送 JSON POST，使用上一步的 Secret。订阅 PR 评论（`pull_request_comment`）和 PR 审查（`pull_request_review`）。如需私聊提醒仓库负责人，额外订阅 PR 创建和 PR 同步（Gitea 1.27 API 的 `pull_request_only` 和 `pull_request_sync`）。不要填写管理账号或 PAT。内网地址须允许 Gitea 投递。测试推送仅验证接收端，不会通知飞书。
+
+### 私聊提醒仓库负责人
+
+在「飞书通知」中为每个仓库选择一至两位不同的群成员作为负责人，点击该行的「保存」。两位都留空即关闭私聊。负责人和架构问题接收人独立配置。请确保机器人有权限向所选负责人发送单聊消息。
+
+新建 PR 或向开放 PR 追加提交时（含草稿），机器人会分别私聊负责人，附 PR 标题、最新提交、作者账号（如有）和链接。按该版本的 Git 作者邮箱匹配飞书成员。若 A、B 是负责人，A 提交只提醒 B，B 提交只提醒 A，第三人提交分别提醒两位。邮箱未匹配时按两位均非作者处理。只有一位负责人且匹配到本人时不发消息。不会改发到群里。
+
+未关联 PR 的推送、已关闭或合并的 PR、已被新提交替代的版本不提醒。按仓库、PR 和提交 SHA 去重，重投只重试未成功的收件人。不会对历史 PR 批量补发。更新该功能无需启用 AI。
+
+### 在群中提醒提交作者
 
 通过签名验证后，接收端处理新 PR 评论、提交审查意见、批准和请求修改。忽略普通 Issue、编辑、删除、已识别的机器人和可识别的提交作者自评。不补发历史评论。优先使用事件里的 PR head SHA，旧版事件缺少 SHA 时查询当前开放 PR。按该提交的作者邮箱匹配群成员，与 PR 发起人可能不同。
 
